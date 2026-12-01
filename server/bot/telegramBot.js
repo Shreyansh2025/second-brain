@@ -9,9 +9,12 @@ import { analyzeScreenshot } from '../services/screenshotProcessor.js'
 import { decodeHtml } from '../utils/decodeHtml.js'
 import { emitToUser } from '../utils/socket.js'
 import {
+  cleanOcrChannel,
+  cleanOcrTitle,
+  extractMetadataFromOcr,
   extractYoutubeVideoId,
+  findBestYouTubeMatches,
   getYouTubeVideoById,
-  searchYouTube,
 } from '../utils/youtube.js'
 
 const MAX_TELEGRAM_MESSAGE_LENGTH = 4096
@@ -175,9 +178,17 @@ const getAutoTags = async (title) => {
   }
 }
 
+const NOT_A_VIDEO_RESULT = {
+  isVideo: false,
+  title: '',
+  channel: '',
+  viewsText: '',
+  ageText: '',
+}
+
 const classifyScreenshotOcr = async (extractedText) => {
   const groq = getGroqClient()
-  if (!groq || !process.env.GROQ_MODEL) return 'NOT_A_VIDEO'
+  if (!groq || !process.env.GROQ_MODEL) return NOT_A_VIDEO_RESULT
 
   try {
     const completion = await groq.chat.completions.create({
@@ -185,23 +196,72 @@ const classifyScreenshotOcr = async (extractedText) => {
         role: 'user',
         content: `Look at this OCR text from a screenshot.
 
-Is this a screenshot OF a YouTube video player showing a specific video?
-Signs it IS a YouTube video: has channel name, view count, "ago", video duration timestamp.
-Signs it is NOT: it's a LinkedIn post, infographic, list of courses, article, etc.
+Decide if this is a screenshot showing a specific YouTube video (player or video card).
+Signs it IS a YouTube video: channel/creator name, view count (e.g. "13m", "549k", "views"), upload age ("ago") or date, video duration timestamp.
+Signs it is NOT: LinkedIn post, infographic, list of courses, article, general note.
 
-If YES return ONLY the video title.
-If NO return exactly: NOT_A_VIDEO
+If YES:
+- Stitch wrapped multi-line video titles into one clean title.
+- Remove OCR UI/icon noise (stray avatar/frame symbols like "[ |", "“v", "=", "*", trailing three-dot menu noise like "oes"/"eee", and play/view icons like "D>"/">"/"▷").
+- Extract the channel/creator name cleanly without view counts, icons, or upload dates attached.
+- Extract any visible view count (viewsText, e.g. "13m", "549k") and upload age or date (ageText, e.g. "6 yr ago", "2 wk ago").
+
+Return ONLY valid JSON with no markdown or explanation:
+{"isVideo": true, "title": "video title", "channel": "channel name", "viewsText": "view count or empty", "ageText": "upload age or empty"}
+If NO, return:
+{"isVideo": false, "title": "", "channel": "", "viewsText": "", "ageText": ""}
 
 OCR: ${extractedText}`,
       }],
       model: process.env.GROQ_MODEL,
-      temperature: 0.3,
+      temperature: 0,
     })
 
-    return completion.choices[0]?.message?.content?.trim() || 'NOT_A_VIDEO'
+    const raw = completion.choices[0]?.message?.content?.trim() || ''
+    if (!raw) return NOT_A_VIDEO_RESULT
+
+    const ocrMeta = extractMetadataFromOcr(extractedText)
+    const cleaned = raw.replace(/```json|```/gi, '').trim()
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/)
+
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[0])
+        if (!parsed?.isVideo) return NOT_A_VIDEO_RESULT
+
+        const title = cleanOcrTitle(typeof parsed.title === 'string' ? parsed.title : '')
+        if (!title) return NOT_A_VIDEO_RESULT
+
+        const channel = cleanOcrChannel(typeof parsed.channel === 'string' ? parsed.channel : '')
+        const viewsText =
+          (typeof parsed.viewsText === 'string' && parsed.viewsText.trim()) || ocrMeta.viewsText
+        const ageText =
+          (typeof parsed.ageText === 'string' && parsed.ageText.trim()) || ocrMeta.ageText
+
+        return { isVideo: true, title, channel, viewsText, ageText }
+      } catch {
+        // Fall through to plain-text safe fallback below
+      }
+    }
+
+    if (cleaned.toUpperCase().includes('NOT_A_VIDEO') || cleaned.startsWith('{')) {
+      return NOT_A_VIDEO_RESULT
+    }
+
+    const firstLine = cleaned.split('\n').map((line) => line.trim()).find(Boolean) || ''
+    const fallbackTitle = cleanOcrTitle(firstLine)
+    if (!fallbackTitle) return NOT_A_VIDEO_RESULT
+
+    return {
+      isVideo: true,
+      title: fallbackTitle,
+      channel: '',
+      viewsText: ocrMeta.viewsText,
+      ageText: ocrMeta.ageText,
+    }
   } catch (err) {
     console.error('classifyScreenshotOcr error:', err.message)
-    return 'NOT_A_VIDEO'
+    return NOT_A_VIDEO_RESULT
   }
 }
 
@@ -521,6 +581,16 @@ export const setupBot = () => {
         if (videoId) {
           const video = await getYouTubeVideoById(videoId).catch(() => null)
           if (video) {
+            const existing = await Resource.findOne({
+              userId: user._id,
+              videoId: video.videoId,
+            })
+            if (existing) {
+              return await ctx.reply(
+                `ℹ️ Already in your library!\n\n▶️ ${existing.title}\n🔗 ${existing.url || video.url}`
+              )
+            }
+
             const tags = await getAutoTags(video.title)
             const resource = await Resource.create({
               userId: user._id,
@@ -573,9 +643,9 @@ export const setupBot = () => {
         }
       }
 
-      // 4. Classify screenshot via Groq
-      const titleLine = await classifyScreenshotOcr(extractedText)
-      const isNotVideo = !titleLine || titleLine.toUpperCase().includes('NOT_A_VIDEO')
+      // 4. Classify screenshot & extract structured metadata via Groq
+      const classification = await classifyScreenshotOcr(extractedText)
+      const isNotVideo = !classification.isVideo || !classification.title
 
       if (isNotVideo) {
         const tags = await getAutoTags(extractedText.slice(0, 100))
@@ -594,16 +664,26 @@ export const setupBot = () => {
         )
       }
 
-      // 5. Search YouTube for identified video title, falling back to note
+      // 5. Search & rank top YouTube candidates using title, channel, views, and upload age
       let matchedVideo = null
       try {
-        const results = await searchYouTube(titleLine, 1)
-        matchedVideo = results[0] ?? null
+        const { bestMatch } = await findBestYouTubeMatches(classification, 5)
+        matchedVideo = bestMatch
       } catch (ytErr) {
         console.error('Bot photo YouTube search error:', ytErr.message)
       }
 
       if (matchedVideo) {
+        const existing = await Resource.findOne({
+          userId: user._id,
+          videoId: matchedVideo.videoId,
+        })
+        if (existing) {
+          return await ctx.reply(
+            `ℹ️ Already in your library!\n\n▶️ ${existing.title}\n🔗 ${existing.url || matchedVideo.url}`
+          )
+        }
+
         const tags = await getAutoTags(matchedVideo.title)
         const resource = await Resource.create({
           userId: user._id,
