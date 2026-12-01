@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
 import bcrypt from 'bcryptjs'
 import User from '../models/User.js'
@@ -48,6 +49,7 @@ export const register = async (req, res) => {
         _id: user._id,
         name: user.name,
         email: user.email,
+        telegramId: user.telegramId ?? null,
         token: generateToken(user._id),
       }
     })
@@ -90,6 +92,7 @@ export const login = async (req, res) => {
         _id: user._id,
         name: user.name,
         email: user.email,
+        telegramId: user.telegramId ?? null,
         token: generateToken(user._id),
       }
     })
@@ -103,6 +106,49 @@ export const getMe = async (req, res) => {
   try {
     const user = await User.findById(req.user.id).select('-passwordHash')
     res.status(200).json({ success: true, data: user })
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message })
+  }
+}
+
+// GENERATE ONE-TIME TELEGRAM LINK CODE
+export const generateTelegramLinkCode = async (req, res) => {
+  try {
+    const code = crypto.randomBytes(4).toString('hex').toUpperCase()
+    const codeHash = crypto.createHash('sha256').update(code).digest('hex')
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000)
+
+    await User.findByIdAndUpdate(req.user._id, {
+      $set: {
+        telegramLinkCodeHash: codeHash,
+        telegramLinkCodeExpiresAt: expiresAt,
+      },
+    })
+
+    res.status(200).json({
+      success: true,
+      data: { code, expiresAt },
+    })
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message })
+  }
+}
+
+// DISCONNECT TELEGRAM ACCOUNT
+export const disconnectTelegram = async (req, res) => {
+  try {
+    await User.findByIdAndUpdate(req.user._id, {
+      $unset: {
+        telegramId: 1,
+        telegramLinkCodeHash: 1,
+        telegramLinkCodeExpiresAt: 1,
+      },
+    })
+
+    res.status(200).json({
+      success: true,
+      message: 'Telegram account disconnected',
+    })
   } catch (error) {
     res.status(500).json({ success: false, message: error.message })
   }

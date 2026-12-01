@@ -27,6 +27,7 @@ export default function AddResourceModal({ onClose, onSaved }) {
   const [toast, setToast] = useState(null)
   const [imageFile, setImageFile] = useState([])
   const [screenshotResults, setScreenshotResults] = useState(null)
+  const [selectedScreenshotVideos, setSelectedScreenshotVideos] = useState([])
   const [videoPreview, setVideoPreview] = useState(null)
   const [fetchingVideo, setFetchingVideo] = useState(false)
   const [reelCaption, setReelCaption] = useState('')
@@ -53,17 +54,53 @@ export default function AddResourceModal({ onClose, onSaved }) {
   }
 
   const handleManualSave = async () => {
+    const trimmedTitle = formData.title.trim()
+    const trimmedUrl = formData.url.trim()
+
+    let parsedUrl = null
+    if (type === 'link') {
+      if (!trimmedTitle) return showToast('Please enter a title')
+      if (!trimmedUrl) return showToast('Please enter a URL')
+      try {
+        parsedUrl = new URL(trimmedUrl)
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+          return showToast('URL must start with http:// or https://')
+        }
+      } catch {
+        return showToast('Please enter a valid URL (e.g. https://example.com)')
+      }
+    }
+
+    if (type === 'note' && !trimmedTitle) {
+      return showToast('Please enter a title')
+    }
+
+    if (type === 'video' && !videoPreview) {
+      if (!trimmedUrl) return showToast('Please enter a video URL')
+      try {
+        parsedUrl = new URL(trimmedUrl)
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+          return showToast('URL must start with http:// or https://')
+        }
+      } catch {
+        return showToast('Please enter a valid video URL (e.g. https://...)')
+      }
+    }
+
     try {
       setLoading(true)
-      const aiTags = await getAutoTags(formData.title, formData.url || formData.body)
-      const manualTags = formData.tags ? formData.tags.split(',').map(t => t.trim()) : []
+      const tagTitle = type === 'video' && videoPreview ? videoPreview.title : (trimmedTitle || trimmedUrl)
+      const aiTags = await getAutoTags(tagTitle, trimmedUrl || formData.body)
+      const manualTags = formData.tags
+        ? formData.tags.split(',').map(t => t.trim()).filter(Boolean)
+        : []
       const tags = [...new Set([...manualTags, ...aiTags])]
 
-      const payload = { type, title: formData.title, tags }
+      const payload = { type, title: trimmedTitle, tags }
 
       if (type === 'link') {
-        payload.url = formData.url
-        payload.siteName = new URL(formData.url).hostname
+        payload.url = parsedUrl.href
+        payload.siteName = parsedUrl.hostname
       }
       if (type === 'video') {
         if (videoPreview) {
@@ -74,9 +111,9 @@ export default function AddResourceModal({ onClose, onSaved }) {
           payload.url = videoPreview.url
           payload.platform = 'youtube'
         } else {
-          payload.url = formData.url
-          payload.platform = formData.url.includes('instagram') ? 'instagram' : 'youtube'
-          payload.title = formData.title || formData.url
+          payload.url = parsedUrl.href
+          payload.platform = parsedUrl.hostname.includes('instagram') ? 'instagram' : 'youtube'
+          payload.title = trimmedTitle || parsedUrl.href
         }
       }
       if (type === 'note') {
@@ -112,25 +149,19 @@ export default function AddResourceModal({ onClose, onSaved }) {
     }
   }
 
-const handleScreenshotUpload = async () => {
-  console.log('handleScreenshotUpload called')
-  console.log('imageFile:', imageFile)
-  if (!imageFile || imageFile.length === 0) return alert('Please select at least one image')
-  try {
-    setLoading(true)
-    console.log('Starting upload loop...')
-    const allVideos = []
-    const seenIds = new Set()
+  const handleScreenshotUpload = async () => {
+    if (!imageFile || imageFile.length === 0) return showToast('Please select at least one image')
+    try {
+      setLoading(true)
+      const allVideos = []
+      const seenIds = new Set()
 
-    for (const file of imageFile) {
-      console.log('Processing file:', file.name)
-      const form = new FormData()
-      form.append('image', file)
-      const uploadRes = await uploadImage(form)
-      console.log('Upload result:', uploadRes.data)
-      const imageUrl = uploadRes.data.data.imageUrl
-      const processRes = await processScreenshot({ imageUrl })
-      console.log('Process result:', processRes.data)
+      for (const file of imageFile) {
+        const form = new FormData()
+        form.append('image', file)
+        const uploadRes = await uploadImage(form)
+        const imageUrl = uploadRes.data.data.imageUrl
+        const processRes = await processScreenshot({ imageUrl })
         const videos = processRes.data.data.videos || []
         for (const video of videos) {
           if (!seenIds.has(video.videoId)) {
@@ -141,7 +172,7 @@ const handleScreenshotUpload = async () => {
       }
 
       setScreenshotResults({ videos: allVideos })
-      setSelectedReelVideos(allVideos.map(v => v.videoId))
+      setSelectedScreenshotVideos(allVideos.map(v => v.videoId))
     } catch (error) {
       const message = error.response?.data?.message || 'Upload failed. Check console.'
       showToast(message)
@@ -152,11 +183,11 @@ const handleScreenshotUpload = async () => {
   }
 
   const handleScreenshotSave = async () => {
-    if (selectedReelVideos.length === 0) return showToast('Please select at least one video')
+    if (selectedScreenshotVideos.length === 0) return showToast('Please select at least one video')
     try {
       setLoading(true)
       const videosToSave = screenshotResults.videos.filter(v =>
-        selectedReelVideos.includes(v.videoId)
+        selectedScreenshotVideos.includes(v.videoId)
       )
       const res = await saveReelVideos({ videos: videosToSave, tags: [] })
       if (res.data.alreadySaved) {
@@ -208,6 +239,14 @@ const handleScreenshotUpload = async () => {
     } finally {
       setLoading(false)
     }
+  }
+
+  const toggleScreenshotVideo = (videoId) => {
+    setSelectedScreenshotVideos(prev =>
+      prev.includes(videoId)
+        ? prev.filter(id => id !== videoId)
+        : [...prev, videoId]
+    )
   }
 
   const toggleReelVideo = (videoId) => {
@@ -370,15 +409,15 @@ const handleScreenshotUpload = async () => {
               ) : (
                 <>
                   <p className="text-xs text-[#555]">
-                    Select videos to save ({selectedReelVideos.length} selected):
+                    Select videos to save ({selectedScreenshotVideos.length} selected):
                   </p>
                   <div className="flex flex-col gap-2 max-h-80 overflow-y-auto">
                     {screenshotResults.videos.map((video) => (
                       <div
                         key={video.videoId}
-                        onClick={() => toggleReelVideo(video.videoId)}
+                        onClick={() => toggleScreenshotVideo(video.videoId)}
                         className={`flex gap-3 p-2 rounded-lg border cursor-pointer transition-colors
-                          ${selectedReelVideos.includes(video.videoId)
+                          ${selectedScreenshotVideos.includes(video.videoId)
                             ? 'border-[#534AB7] bg-[#1e1e2e]'
                             : 'border-[#2a2a2a] hover:border-[#444]'
                           }`}
@@ -389,7 +428,7 @@ const handleScreenshotUpload = async () => {
                           <p className="text-[10px] text-[#555]">{video.channel}</p>
                         </div>
                         <i className={`ti text-sm mt-1 shrink-0
-                          ${selectedReelVideos.includes(video.videoId)
+                          ${selectedScreenshotVideos.includes(video.videoId)
                             ? 'ti-circle-check text-[#7F77DD]'
                             : 'ti-circle text-[#333]'
                           }`}
@@ -399,17 +438,17 @@ const handleScreenshotUpload = async () => {
                   </div>
                   <div className="flex justify-between gap-2 mt-2">
                     <button
-                      onClick={() => { setScreenshotResults(null); setSelectedReelVideos([]) }}
+                      onClick={() => { setScreenshotResults(null); setSelectedScreenshotVideos([]) }}
                       className="text-xs px-4 py-2 rounded-lg border border-[#2a2a2a] text-[#555]"
                     >
                       ← Back
                     </button>
                     <button
                       onClick={handleScreenshotSave}
-                      disabled={loading || selectedReelVideos.length === 0}
+                      disabled={loading || selectedScreenshotVideos.length === 0}
                       className="text-xs px-4 py-2 rounded-lg bg-[#7F77DD] text-white disabled:opacity-50"
                     >
-                      {loading ? 'Saving...' : `Save ${selectedReelVideos.length} video${selectedReelVideos.length > 1 ? 's' : ''}`}
+                      {loading ? 'Saving...' : `Save ${selectedScreenshotVideos.length} video${selectedScreenshotVideos.length > 1 ? 's' : ''}`}
                     </button>
                   </div>
                 </>

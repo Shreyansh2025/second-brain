@@ -21,7 +21,16 @@ const userSchema = new mongoose.Schema(
     },
     telegramId: {
       type: String,
-      default: null,
+      unique: true,
+      sparse: true,
+    },
+    telegramLinkCodeHash: {
+      type: String,
+      select: false,
+    },
+    telegramLinkCodeExpiresAt: {
+      type: Date,
+      select: false,
     },
   },
   { timestamps: true }

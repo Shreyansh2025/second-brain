@@ -2,21 +2,23 @@ import { useEffect, useRef } from 'react'
 import { io } from 'socket.io-client'
 import { useAuth } from './useAuth'
 
-export function useSocket(onResourceAdded, onResourceDeleted) {
+export function useSocket(onResourceAdded, onResourceDeleted, onResourceUpdated) {
   const { user } = useAuth()
   const socketRef = useRef(null)
 
   const callbacksRef = useRef({
     onResourceAdded,
     onResourceDeleted,
+    onResourceUpdated,
   })
 
   useEffect(() => {
     callbacksRef.current = {
       onResourceAdded,
       onResourceDeleted,
+      onResourceUpdated,
     }
-  }, [onResourceAdded, onResourceDeleted])
+  }, [onResourceAdded, onResourceDeleted, onResourceUpdated])
 
   useEffect(() => {
     if (!user) return
@@ -28,7 +30,7 @@ export function useSocket(onResourceAdded, onResourceDeleted) {
     console.log('Connecting socket...')
 
     const socket = io(
-      import.meta.env.VITE_API_URL?.replace('/api', '') ||
+      import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') ||
         'http://localhost:5000',
       {
         withCredentials: true,
@@ -49,6 +51,10 @@ export function useSocket(onResourceAdded, onResourceDeleted) {
     socket.on('resource:added', (resource) => {
       console.log('Resource received:', resource.title)
       callbacksRef.current.onResourceAdded?.(resource)
+    })
+
+    socket.on('resource:updated', (resource) => {
+      callbacksRef.current.onResourceUpdated?.(resource)
     })
 
     socket.on('resource:deleted', ({ id }) => {

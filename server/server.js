@@ -8,6 +8,7 @@ import errorhandler from './middleware/errorHandler.js'
 import resourceRoutes from './routes/resourceRoutes.js'
 import authRoutes from './routes/authRoutes.js'
 import { setupBot } from './bot/telegramBot.js'
+import { setIO } from './utils/socket.js'
 import jwt from 'jsonwebtoken'
 import User from './models/User.js'
 
@@ -90,11 +91,16 @@ io.on('connection', (socket) => {
   })
 })
 
-// Export io so controllers can use it.
+// Register io instance in shared helper so controllers and bot avoid circular imports.
+setIO(io)
+
+// Export io for backwards compatibility.
 export { io }
 
-if (process.env.NODE_ENV === 'production') {
+if (process.env.TELEGRAM_BOT_TOKEN) {
   setupBot()
+} else {
+  console.log('Telegram bot disabled: TELEGRAM_BOT_TOKEN is not set')
 }
 
 const PORT = process.env.PORT || 5000

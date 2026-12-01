@@ -69,6 +69,17 @@ export function AuthProvider({ children }) {
     return userData
   }
 
+  const refreshUser = async () => {
+    const token = localStorage.getItem('token')
+    if (!token) return null
+
+    const res = await API.get('/auth/me', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    setUser(res.data.data)
+    return res.data.data
+  }
+
   const logout = () => {
     localStorage.removeItem('token')
     setUser(null)
@@ -76,7 +87,7 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, register, logout }}
+      value={{ user, loading, login, register, logout, refreshUser }}
     >
       {children}
     </AuthContext.Provider>
