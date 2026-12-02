@@ -1,19 +1,56 @@
 import Resource from '../models/Resource.js'
 import Groq from 'groq-sdk'
-import { decodeHtml } from '../utils/decodeHtml.js'
-import { searchYouTube } from '../utils/youtube.js'
-import { getWorker } from '../utils/tesseractWorker.js'
-import { io } from '../server.js'
+import {
+  cleanOcrChannel,
+  cleanOcrTitle,
+  extractMetadataFromOcr,
+  extractYoutubeVideoId,
+  findBestYouTubeMatches,
+  getYouTubeVideoById,
+  searchYouTube,
+} from '../utils/youtube.js'
+import { analyzeScreenshot } from '../services/screenshotProcessor.js'
+import { emitToUser } from '../utils/socket.js'
 
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY })
+let groqClient = null
 
-const askGroq = async (prompt) => {
+const getGroqClient = () => {
+  if (!process.env.GROQ_API_KEY) {
+    throw new Error('GROQ_API_KEY is not configured')
+  }
+  if (!groqClient) {
+    groqClient = new Groq({ apiKey: process.env.GROQ_API_KEY })
+  }
+  return groqClient
+}
+
+const askGroq = async (prompt, temperature = 0.3) => {
+  if (!process.env.GROQ_MODEL) {
+    throw new Error('GROQ_MODEL is not configured')
+  }
+  const groq = getGroqClient()
   const completion = await groq.chat.completions.create({
     messages: [{ role: 'user', content: prompt }],
     model: process.env.GROQ_MODEL,
-    temperature: 0.3,
+    temperature,
   })
-  return completion.choices[0].message.content.trim()
+  return completion.choices[0]?.message?.content?.trim() || ''
+}
+
+const parseJsonStringArray = (text) => {
+  const cleaned = (text || '').replace(/```json|```/g, '').trim()
+  const match = cleaned.match(/\[[\s\S]*\]/)
+  if (!match) {
+    throw new Error('Invalid AI response format')
+  }
+  const parsed = JSON.parse(match[0])
+  if (!Array.isArray(parsed)) {
+    throw new Error('Expected JSON array from AI response')
+  }
+  return parsed
+    .filter((item) => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean)
 }
 
 // CREATE
@@ -35,7 +72,7 @@ export const createResource = async (req, res) => {
     isFavorite: false,
   })
   // Notify connected clients of this user
-    io.to(`user:${resource.userId}`).emit('resource:added', resource)
+    emitToUser(resource.userId, 'resource:added', resource)
 
     res.status(201).json({ success: true, data: resource })
   } catch (error) {
@@ -175,17 +212,20 @@ export const updateResource = async (req, res) => {
       })
     }
 
+    emitToUser(resource.userId, 'resource:updated', resource)
+
     res.status(200).json({
       success: true,
       data: resource,
     })
   } catch (error) {
-    const status = error.name === 'CastError' ? 400 : 500
+    const isClientError = error.name === 'CastError' || error.name === 'ValidationError'
+    const status = isClientError ? 400 : 500
 
     res.status(status).json({
       success: false,
-      message: status === 400
-        ? 'Invalid resource ID or field value'
+      message: isClientError
+        ? (error.name === 'ValidationError' ? error.message : 'Invalid resource ID or field value')
         : 'Failed to update resource',
     })
   }
@@ -201,10 +241,14 @@ export const deleteResource = async (req, res) => {
     if (!resource) {
       return res.status(404).json({ success: false, message: 'Resource not found' })
     }
-    io.to(`user:${resource.userId}`).emit('resource:deleted', { id: req.params.id })
+    emitToUser(resource.userId, 'resource:deleted', { id: req.params.id })
     res.status(200).json({ success: true, message: 'Resource deleted' })
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message })
+    const status = error.name === 'CastError' ? 400 : 500
+    res.status(status).json({
+      success: false,
+      message: status === 400 ? 'Invalid resource ID' : error.message,
+    })
   }
 }
 
@@ -233,11 +277,10 @@ export const extractText = async (req, res) => {
     if (!imageUrl) {
       return res.status(400).json({ success: false, message: 'No image URL provided' })
     }
-    const w = await getWorker()
-    const { data: { text } } = await w.recognize(imageUrl)
+    const { extractedText } = await analyzeScreenshot(imageUrl)
     res.status(200).json({
       success: true,
-      data: { extractedText: text.trim() }
+      data: { extractedText }
     })
   } catch (error) {
     res.status(500).json({ success: false, message: error.message })
@@ -266,61 +309,93 @@ export const processScreenshot = async (req, res) => {
       return res.status(400).json({ success: false, message: 'No image URL provided' })
     }
 
-    // Step 1 — OCR (reuse persistent worker)
-    const w = await getWorker()
-    const { data: { text } } = await w.recognize(imageUrl)
-    const extractedText = text.trim()
+    // Step 1 — OCR (reuse shared serialized worker)
+    const { extractedText } = await analyzeScreenshot(imageUrl)
+    if (!extractedText) {
+      return res.status(200).json({
+        success: true,
+        data: { extractedText: '', searchQuery: '', videos: [] }
+      })
+    }
 
-    // Step 2 — Extract title with Groq (with fallback)
-    let titleLine
+    // Step 2 — Extract title, channel, and metadata with Groq (with pattern fallback)
+    const ocrMeta = extractMetadataFromOcr(extractedText)
+    let extractedSignals = {
+      title: '',
+      channel: '',
+      viewsText: ocrMeta.viewsText,
+      ageText: ocrMeta.ageText,
+    }
+
     try {
       const groqResponse = await askGroq(`
-        This is OCR text from an Instagram post showing a YouTube video recommendation card.
-        
+        This is OCR text from a YouTube screenshot or an Instagram post showing a YouTube video card.
+
         IGNORE these completely:
-        - Instagram UI text (likes, comments, shares)
+        - Social/Instagram UI text (likes, comments, shares, hashtags, "COMMENT W FOR THE LINKS")
         - Background music/song names (usually after a music note symbol ♪ or "J1")
-        - Hashtags (#personalgrowth etc)
-        - Text like "COMMENT W FOR THE LINKS"
-        - The large numbered heading (like "1. VOIDED THOUGHTS")
-        
-        FIND these from inside the YouTube video card only:
-        - The video title (sentence-case text inside the card)
-        - The channel name (appears below the title with view count)
-        
-        Return ONLY: {"title": "video title", "channel": "channel name"}
+        - Large numbered headings (like "1. VOIDED THOUGHTS")
+        - OCR UI/icon artifacts (stray avatar/frame symbols like "[ |", "“v", "=", "*", trailing three-dot menu noise like "oes"/"eee", and play icons like "D>"/">"/"▷")
+
+        FIND these from the YouTube video card:
+        - title: clean video title (stitch wrapped multi-line titles into one line)
+        - channel: clean channel/creator name without view count, icons, or upload date
+        - viewsText: visible view count (e.g. "13m", "549k", "1.2M views") or empty string
+        - ageText: visible upload age or date (e.g. "6 yr ago", "2 wk ago") or empty string
+
+        Return ONLY valid JSON: {"title": "video title", "channel": "channel name", "viewsText": "", "ageText": ""}
         No explanation, no markdown.
-        
+
         OCR text: ${extractedText}
-      `)
-      const cleaned = groqResponse.replace(/```json|```/g, '').trim()
-      const { title: extractedTitle, channel: extractedChannel } = JSON.parse(cleaned)
-      titleLine = extractedChannel
-        ? `${extractedTitle.split('|')[0].trim()} ${extractedChannel}`
-        : extractedTitle.split('|')[0].trim()
-    } catch (groqError) {
+      `, 0)
+      const cleaned = groqResponse.replace(/```json|```/gi, '').trim()
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/)
+      const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : null
+      const extractedTitle = cleanOcrTitle(typeof parsed?.title === 'string' ? parsed.title : '')
+      const extractedChannel = cleanOcrChannel(typeof parsed?.channel === 'string' ? parsed.channel : '')
+
+      if (!extractedTitle) {
+        throw new Error('Groq response missing title')
+      }
+
+      extractedSignals = {
+        title: extractedTitle,
+        channel: extractedChannel,
+        viewsText: (typeof parsed?.viewsText === 'string' && parsed.viewsText.trim()) || ocrMeta.viewsText,
+        ageText: (typeof parsed?.ageText === 'string' && parsed.ageText.trim()) || ocrMeta.ageText,
+      }
+    } catch {
       console.error('Groq failed, using pattern fallback')
       const lines = extractedText.split('\n').map(l => l.trim()).filter(l => l.length > 3)
       const viewsLineIndex = lines.findIndex(l =>
-        /\d+(\.\d+)?[KMB]\s*(views|ago)/i.test(l) ||
-        /[▷►]\s*\d+(\.\d+)?[KMB]/i.test(l)
+        /\d+(?:\.\d+)?\s*[kmb]\s*(?:views|ago)\b/i.test(l) ||
+        /(?:D>|▷|►|>)\s*\d+(?:\.\d+)?\s*[kmb]\b/i.test(l) ||
+        /\b\d+\s*(?:sec|min|hr|hour|day|wk|week|mo|month|yr|year)s?\s+ago\b/i.test(l)
       )
-      titleLine = viewsLineIndex > 1
-        ? lines[viewsLineIndex - 2]
-        : lines[1] || lines[0]
+      const fallbackLine = viewsLineIndex > 0
+        ? lines[viewsLineIndex - 1]
+        : lines[1] || lines[0] || ''
+
+      extractedSignals.title = cleanOcrTitle(fallbackLine)
     }
 
-    // Step 3 — YouTube search
-    const cleanQuery = titleLine.split('|')[0].trim()
-    const allVideos = await searchYouTube(cleanQuery, 2)
-    const videos = allVideos.filter(v => {
-      const t = v.title.toLowerCase()
-      return !t.includes('#shorts') && !t.includes('reels') && t.length > 15
+    // Step 3 — Search & rank top YouTube candidates
+    if (!extractedSignals.title) {
+      return res.status(200).json({
+        success: true,
+        data: { extractedText, searchQuery: '', videos: [] }
+      })
+    }
+
+    const { searchQuery, candidates } = await findBestYouTubeMatches(extractedSignals, 5)
+    const videos = candidates.filter(v => {
+      const t = (v.title || '').toLowerCase().trim()
+      return t.length > 0 && !t.includes('#shorts') && !t.includes('reels')
     })
 
     res.status(200).json({
       success: true,
-      data: { extractedText, searchQuery: titleLine, videos }
+      data: { extractedText, searchQuery, videos }
     })
   } catch (error) {
     console.error('processScreenshot error:', error)
@@ -343,8 +418,10 @@ export const processReel = async (req, res) => {
       Example: ["Title one", "Title two"]
       Caption: ${caption}
     `)
-    const cleaned = text.replace(/\`\`\`json|\`\`\`/g, '').trim()
-    const titles = JSON.parse(cleaned)
+    const titles = parseJsonStringArray(text)
+    if (titles.length === 0) {
+      return res.status(200).json({ success: true, data: { videos: [] } })
+    }
 
     // Step 2 — Search YouTube for each title (max 3 concurrent to avoid rate-limiting)
     const { default: pLimit } = await import('p-limit')
@@ -374,7 +451,15 @@ export const saveReelVideos = async (req, res) => {
     if (!videos || videos.length === 0) {
       return res.status(400).json({ success: false, message: 'No videos provided' })
     }
-    const resources = videos.map((video) => ({
+    const seenIncoming = new Set()
+    const uniqueVideos = videos.filter((video) => {
+      if (!video?.videoId) return true
+      if (seenIncoming.has(video.videoId)) return false
+      seenIncoming.add(video.videoId)
+      return true
+    })
+
+    const resources = uniqueVideos.map((video) => ({
       type: 'video',
       platform: 'youtube',
       title: video.title,
@@ -410,9 +495,9 @@ export const saveReelVideos = async (req, res) => {
       data: saved,
     })
     // Notify for each saved resource
-      saved.forEach(r => {
-        io.to(`user:${r.userId}`).emit('resource:added', r)
-      })
+    saved.forEach(r => {
+      emitToUser(r.userId, 'resource:added', r)
+    })
   } catch (error) {
     res.status(500).json({ success: false, message: error.message })
   }
@@ -433,8 +518,7 @@ export const autoTag = async (req, res) => {
       ${description ? `Description: ${description}` : ''}
       ${body ? `Content: ${body}` : ''}
     `)
-    const cleaned = text.replace(/\`\`\`json|\`\`\`/g, '').trim()
-    const tags = JSON.parse(cleaned)
+    const tags = parseJsonStringArray(text)
     res.status(200).json({ success: true, data: { tags } })
   } catch (error) {
     res.status(500).json({ success: false, message: error.message })
@@ -460,38 +544,25 @@ export const getYoutubeDetails = async (req, res) => {
       return res.status(400).json({ success: false, message: 'No URL provided' })
     }
 
-    let videoId
     try {
-      const urlObj = new URL(url)
-      videoId = urlObj.searchParams.get('v') ||
-                urlObj.pathname.split('/').pop()
+      new URL(url)
     } catch {
       return res.status(400).json({ success: false, message: 'Invalid URL' })
     }
 
+    const videoId = extractYoutubeVideoId(url)
     if (!videoId) {
       return res.status(400).json({ success: false, message: 'Could not extract video ID' })
     }
 
-    const response = await fetch(
-      `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${videoId}&key=${process.env.YOUTUBE_API_KEY}`
-    )
-    const data = await response.json()
-    const item = data.items?.[0]
-
-    if (!item) {
+    const video = await getYouTubeVideoById(videoId)
+    if (!video) {
       return res.status(404).json({ success: false, message: 'Video not found' })
     }
 
     res.status(200).json({
       success: true,
-      data: {
-        videoId,
-        title: decodeHtml(item.snippet.title),
-        channel: decodeHtml(item.snippet.channelTitle),
-        thumbnail: item.snippet.thumbnails.medium?.url,
-        url: `https://www.youtube.com/watch?v=${videoId}`,
-      }
+      data: video,
     })
   } catch (error) {
     res.status(500).json({ success: false, message: error.message })

@@ -116,7 +116,9 @@ export default function ResourceCard({ resource, onDelete, onFavoriteToggle }) {
         onClick={() => {
           if (confirmDelete) { setConfirmDelete(false); return }
           const url = currentResource.type === 'video'
-            ? `https://www.youtube.com/watch?v=${currentResource.videoId}`
+            ? (currentResource.videoId
+                ? `https://www.youtube.com/watch?v=${currentResource.videoId}`
+                : currentResource.url)
             : currentResource.url
           if (url) window.open(url, '_blank')
         }}

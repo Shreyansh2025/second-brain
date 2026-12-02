@@ -74,6 +74,10 @@ export default function Dashboard({ activeNav = 'all', searchQuery = '' , refres
   (deletedId) => {
     setResources(prev => prev.filter(r => r._id !== deletedId))
     refresh()
+  },
+  (updatedResource) => {
+    setResources(prev => prev.map(r => r._id === updatedResource._id ? updatedResource : r))
+    refresh()
   }
 )
   const handleDelete = async (id) => {

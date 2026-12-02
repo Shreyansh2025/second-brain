@@ -5,6 +5,7 @@ const resourceSchema = new mongoose.Schema(
         userId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "User",
+            required: true,
         },
         type:{
             type: String,
@@ -58,17 +59,8 @@ const resourceSchema = new mongoose.Schema(
     { timestamps: true }
 )
 
-resourceSchema.index({ 
-    title: 'text', 
-    description: 'text', 
-    tags: 'text' ,
-    extractedText: 'text',
-    body: 'text',
-    url: 'text',
-    youtubeTitle: 'text',
-})
-
-resourceSchema.index({ tags: 1 })
+resourceSchema.index({ userId: 1, createdAt: -1 })
+resourceSchema.index({ userId: 1, tags: 1 })
 
 const Resource = mongoose.model("Resource", resourceSchema);
 
