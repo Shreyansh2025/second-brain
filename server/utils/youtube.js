@@ -26,6 +26,22 @@ export const extractYoutubeVideoId = (rawUrl) => {
   }
 }
 
+export const formatIsoDuration = (isoDuration = '') => {
+  if (typeof isoDuration !== 'string' || !isoDuration) return ''
+  const match = isoDuration.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i)
+  if (!match) return ''
+
+  const hours = Number(match[1] || 0)
+  const minutes = Number(match[2] || 0)
+  const seconds = Number(match[3] || 0)
+  if (hours === 0 && minutes === 0 && seconds === 0) return ''
+
+  const pad = (n) => String(n).padStart(2, '0')
+  return hours > 0
+    ? `${hours}:${pad(minutes)}:${pad(seconds)}`
+    : `${minutes}:${pad(seconds)}`
+}
+
 export const getYouTubeVideoById = async (videoId) => {
   const url = new URL('https://www.googleapis.com/youtube/v3/videos')
   url.searchParams.set('part', 'snippet')
@@ -44,6 +60,33 @@ export const getYouTubeVideoById = async (videoId) => {
     title: decodeHtml(item.snippet.title),
     channel: decodeHtml(item.snippet.channelTitle),
     thumbnail: item.snippet.thumbnails?.medium?.url || item.snippet.thumbnails?.default?.url || '',
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+  }
+}
+
+export const getYouTubeVideoDetails = async (videoId, { fetchImpl = fetch, timeoutMs = 8000 } = {}) => {
+  if (!videoId || !process.env.YOUTUBE_API_KEY) return null
+
+  const url = new URL('https://www.googleapis.com/youtube/v3/videos')
+  url.searchParams.set('part', 'snippet,contentDetails')
+  url.searchParams.set('id', videoId)
+  url.searchParams.set('key', process.env.YOUTUBE_API_KEY)
+
+  const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
+  const data = await res.json()
+  if (data.error) throw new Error(data.error.message)
+
+  const item = data.items?.[0]
+  if (!item) return null
+
+  return {
+    videoId,
+    title: decodeHtml(item.snippet?.title || ''),
+    channel: decodeHtml(item.snippet?.channelTitle || ''),
+    description: decodeHtml(item.snippet?.description || ''),
+    videoTags: Array.isArray(item.snippet?.tags) ? item.snippet.tags.filter((t) => typeof t === 'string') : [],
+    duration: formatIsoDuration(item.contentDetails?.duration || ''),
+    thumbnail: item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url || '',
     url: `https://www.youtube.com/watch?v=${videoId}`,
   }
 }

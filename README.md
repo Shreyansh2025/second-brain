@@ -5,13 +5,15 @@
     <a href="https://second-brain-ten-phi.vercel.app">Live Demo</a> •
     <a href="#features">Features</a> •
     <a href="#tech-stack">Tech Stack</a> •
-    <a href="#getting-started">Getting Started</a>
+    <a href="#getting-started">Getting Started</a> •
+    <a href="#api-endpoints">API</a>
   </p>
-  
-  <img src="https://img.shields.io/badge/React-18-blue?style=flat-square&logo=react" />
-  <img src="https://img.shields.io/badge/Node.js-Express-green?style=flat-square&logo=node.js" />
+
+  <img src="https://img.shields.io/badge/React-19-blue?style=flat-square&logo=react" />
+  <img src="https://img.shields.io/badge/Node.js-Express%204-green?style=flat-square&logo=node.js" />
   <img src="https://img.shields.io/badge/MongoDB-Atlas-green?style=flat-square&logo=mongodb" />
-  <img src="https://img.shields.io/badge/Deployed-Vercel%20%2B%20Render-black?style=flat-square" />
+  <img src="https://img.shields.io/badge/Socket.IO-Realtime-black?style=flat-square&logo=socket.io" />
+  <img src="https://img.shields.io/badge/Telegram-Bot-26A5E4?style=flat-square&logo=telegram" />
 
   <br/><br/>
   <img src="screenshots/dashboard.png" alt="Second Brain Dashboard" width="100%" />
@@ -21,9 +23,7 @@
 
 ## What is Second Brain?
 
-Second Brain is a full-stack web application that acts as your personal digital knowledge vault. Instead of losing valuable content across browser bookmarks, WhatsApp saved messages, and scattered notes — everything lives in one place.
-
-Save YouTube videos, articles, links, and notes. Let AI handle the tagging, title extraction, and organization.
+Second Brain is a full-stack personal knowledge vault that turns scattered YouTube videos, articles, screenshots, and notes into a structured, semantically connected library. Save content from the web dashboard or directly from Telegram — Second Brain automatically tags it, matches YouTube videos from screenshots, runs a non-blocking background AI pipeline to extract transcripts/articles, generate a **3-bullet TL;DR summary**, and surface **key entities**, and indexes clean overlapping **vector embeddings** for **hybrid semantic + keyword search** and **Connected Ideas**.
 
 **Live:** https://second-brain-ten-phi.vercel.app
 
@@ -31,70 +31,85 @@ Save YouTube videos, articles, links, and notes. Let AI handle the tagging, titl
 
 ## Features
 
-### Core
-- 📎 **Save anything** — YouTube videos, links, articles, notes
-- 🏷️ **AI auto-tagging** — Groq LLM automatically categorizes every resource
-- 🔍 **Smart search** — searches across titles, tags, extracted text, and notes
-- ⭐ **Favorites** — star important resources for quick access
-- 📅 **Weekly digest** — see everything you saved this week grouped by day
+### Core Library & Real-Time Sync
+- 📎 **Save anything** — YouTube videos, web links/articles, Instagram reels, and notes
+- ⚡ **Live Socket.IO sync** — JWT-authenticated per-user rooms sync additions, edits, deletes, and AI summary completions across tabs and Telegram instantly
+- 🔍 **Hybrid semantic + keyword search** — combines dense vector similarity with exact & entity matching across titles, tags, notes, OCR text, AI summaries, key entities, and transcripts (with automatic keyword fallback)
+- ⭐ **Favorites & Weekly Digest** — star key items and review everything saved over the last 7 days grouped by day
+- ⌨️ **Keyboard shortcuts** — `N` to add a resource, `Ctrl+K` to search, `Esc` to close modals or clear filters
 
-### AI Pipeline
-- 📸 **Screenshot OCR** — upload a screenshot of a YouTube video, Tesseract.js extracts the text, Groq identifies the video title, YouTube API finds the exact video
-- 🎬 **Reel parser** — paste an Instagram reel caption listing multiple videos, Groq extracts all titles, YouTube API finds each one, bulk save with one click
-- 🔗 **Auto video fetch** — paste a YouTube URL, app automatically fetches title, channel, and thumbnail
+### Phase 1: AI Content Ingestion & Synthesis
+- ✨ **Non-blocking background ingestion (`contentIngestor.js`)** — saving from the Web UI or Telegram returns immediately while ingestion runs asynchronously with concurrency throttling (`p-limit`)
+- 🎬 **YouTube transcript & metadata synthesis** — safely fetches available captions via YouTube InnerTube (with automatic fallback to YouTube Data API v3 title/channel/description metadata if captions are unavailable)
+- 🌐 **SSRF-safe article extraction** — fetches readable web article text with private-IP/localhost blocking, redirect hop limits, timeouts, and response size caps
+- 🧠 **3-bullet TL;DR & Key Entities** — Groq LLM distills each resource into 3 concise takeaways and clickable key entity chips (people, tools, frameworks, concepts)
+- 🔎 **Detail View & On-Demand Retry** — inspect full summaries, click entity chips to filter your library, read/copy full transcripts or extracted text, and retry failed or legacy items via `POST /api/resources/:id/ingest`
+
+### Phase 2: Semantic Indexing, Hybrid Search & Connected Ideas
+- 🧩 **Overlapping semantic chunking (`semanticIndexer.js`)** — splits each resource's title, tags, key entities, AI summary, notes, OCR text, and transcript into sentence-aware overlapping chunks without blocking saves
+- 🧬 **Vector embeddings with graceful fallback** — generates L2-normalized embeddings via Google Gemini (`gemini-embedding-001`, 768-dim) or any OpenAI-compatible provider, with automatic background backfilling and zero crashes if an API key is missing or rate-limited
+- 🧭 **Hybrid search (Web + Telegram `/search`)** — fuses chunk/document cosine similarity (or optional MongoDB Atlas `$vectorSearch`) with keyword, entity, and tag relevance
+- 🔗 **Connected Ideas** — computes top semantically related resources with match percentages inside `ResourceDetailModal` and supports one-click navigation across connected notes, links, and videos
+
+### Telegram Bot & OCR Pipelines
+- 🤖 **Telegram Bot (Telegraf)** — link your account securely with a one-time hashed link code from **Settings** (`/connect YOUR_CODE`)
+  - Commands: `/start`, `/connect`, `/disconnect`, `/list`, `/digest`, `/search <query>`
+  - Send any YouTube URL, article link, note, or screenshot directly in chat
+  - Confirmation messages update **in place** once the background AI summary finishes (zero chat spam)
+- 📸 **Screenshot OCR → YouTube matching** — Tesseract.js extracts text from YouTube screenshots, Groq extracts structured title/channel/views/age cues, and YouTube Data API v3 ranks top candidates with deduplication
+- 🎬 **Instagram Reel caption parser** — paste a reel caption mentioning multiple videos, extract titles via Groq, match on YouTube, and bulk-save with one click
 
 ### Security
-- 🔐 **JWT authentication** with bcrypt password hashing
-- 👤 **User-scoped data** — strict userId filtering ensures users only see their own resources
-- 🚦 **Rate limiting** on all AI endpoints
+- 🔐 **JWT authentication** with bcrypt password hashing and authenticated Socket.IO handshakes
+- 👤 **Strict user ownership** on all resource and ingestion endpoints
+- 🛡️ **SSRF protection** blocking loopback, link-local, and private RFC1918/IPv6 ranges during URL fetching
+- 🚦 **Rate limiting** on all AI & ingestion endpoints
 
 ---
 
 ## Tech Stack
 
-### Frontend
+### Frontend (`client/`)
 | Technology | Purpose |
 |---|---|
-| React 18 + Vite | UI framework |
-| Tailwind CSS | Styling |
-| Axios | HTTP client |
-| Context API | Global state management |
+| React 19 + Vite 8 | UI framework & bundler |
+| Tailwind CSS v4 | Dark-mode UI styling |
+| Axios | Authenticated HTTP client |
+| `socket.io-client` | Real-time resource updates |
+| Context API | Auth & library counts/tags state |
 
-### Backend
+### Backend (`server/`)
 | Technology | Purpose |
 |---|---|
-| Node.js + Express | Server framework |
-| MongoDB + Mongoose | Database |
-| JWT + bcryptjs | Authentication |
+| Node.js (ESM) + Express 4 | REST API server |
+| MongoDB Atlas + Mongoose 9 | Database & schema modeling |
+| Socket.IO 4 | Authenticated real-time rooms |
+| Telegraf 4 | Telegram bot integration |
+| Groq SDK (`GROQ_MODEL`) | Auto-tagging, OCR parsing, 3-bullet TL;DR & entity synthesis |
+| Gemini Embeddings (`gemini-embedding-001`) | Semantic chunk & query embeddings for hybrid search and Connected Ideas |
+| Tesseract.js 7 | Serialized screenshot OCR worker |
+| YouTube Data API v3 | Video metadata, search, and candidate ranking |
 | Multer + Cloudinary | Image uploads |
-| Tesseract.js | OCR text extraction |
-| Groq (Llama 3) | AI title extraction + auto-tagging |
-| YouTube Data API v3 | Video search and metadata |
-
-### Infrastructure
-| Service | Purpose |
-|---|---|
-| MongoDB Atlas | Cloud database |
-| Cloudinary | Image storage CDN |
-| Render | Backend deployment |
-| Vercel | Frontend deployment |
+| JWT + bcryptjs | Authentication |
 
 ---
 
 ## Getting Started
 
 ### Prerequisites
-- Node.js v18+
-- MongoDB Atlas account
-- Cloudinary account
-- YouTube Data API key
-- Groq API key
+- **Node.js v20+** (tested on Node v24)
+- MongoDB Atlas connection string
+- Cloudinary account (for web screenshot uploads)
+- YouTube Data API v3 key
+- Groq API key & model name (e.g. `openai/gpt-oss-20b` or `llama-3.3-70b-versatile`)
+- *(Recommended)* Google Gemini API key (`GEMINI_API_KEY` for `gemini-embedding-001` vector embeddings, or an OpenAI-compatible embedding key; falls back cleanly to keyword/entity matching if omitted)
+- *(Optional)* Telegram bot token from [@BotFather](https://t.me/BotFather)
 
 ### Installation
 
 **1. Clone the repository**
 ```bash
-git clone https://github.com/shreyansh2025/second-brain.git
+git clone https://github.com/Shreyansh2025/second-brain.git
 cd second-brain
 ```
 
@@ -115,10 +130,15 @@ CLOUDINARY_API_KEY=your_api_key
 CLOUDINARY_API_SECRET=your_api_secret
 YOUTUBE_API_KEY=your_youtube_key
 GROQ_API_KEY=your_groq_key
+GROQ_MODEL=openai/gpt-oss-20b
+GEMINI_API_KEY=your_gemini_key_for_semantic_embeddings
+TELEGRAM_BOT_TOKEN=your_telegram_bot_token_optional
 ```
 
+Run the server (or run unit tests):
 ```bash
 npm run dev
+npm test
 ```
 
 **3. Setup the frontend**
@@ -132,67 +152,83 @@ Create `client/.env`:
 VITE_API_URL=http://localhost:5000/api
 ```
 
+Run the frontend:
 ```bash
 npm run dev
 ```
 
 **4. Open** `http://localhost:5173`
 
+*(To connect Telegram: open **Settings → Telegram bot**, generate a 10-minute one-time code, and send `/connect YOUR_CODE` to your bot.)*
+
 ---
 
 ## Project Structure
 
-```
+```text
 second-brain/
-├── client/                  # React frontend
+├── client/                         # React 19 + Vite 8 + Tailwind v4 frontend
 │   └── src/
-│       ├── components/      # Reusable UI components
-│       ├── pages/           # Dashboard, Settings, Digest
-│       ├── context/         # Auth + Resource context
-│       └── services/        # API service functions
+│       ├── components/             # Layout, Sidebar, ResourceCard, ResourceDetailModal, AddResourceModal, AuthModal
+│       ├── pages/                  # Dashboard, Digest, Settings
+│       ├── context/                # AuthContext, ResourceContext
+│       ├── hooks/                  # useAuth, useResources, useSocket
+│       └── services/               # Axios API client (resourceService.js)
 │
-└── server/                  # Node.js backend
-    ├── controllers/         # Business logic
-    ├── models/              # Mongoose schemas
-    ├── routes/              # API endpoints
-    ├── middleware/          # Auth + error handling
-    ├── config/              # DB + Cloudinary setup
-    └── utils/               # Shared utilities
+└── server/                         # Node.js (ESM) + Express 4 backend
+    ├── bot/                        # Telegraf Telegram bot (telegramBot.js)
+    ├── config/                     # MongoDB & Cloudinary configuration
+    ├── controllers/                # authController, resourceController
+    ├── middleware/                 # JWT auth & error handler
+    ├── models/                     # Resource (Phase 1 synthesis + Phase 2 semantic vectors) & User schemas
+    ├── routes/                     # authRoutes, resourceRoutes
+    ├── services/                   # contentIngestor.js, semanticIndexer.js, screenshotProcessor.js
+    ├── tests/                      # Node built-in unit tests (contentIngestor.test.js, semanticIndexer.test.js)
+    └── utils/                      # groq, urlSafety, youtube, youtubeTranscript, decodeHtml, socket, tesseractWorker
 ```
 
 ---
 
 ## API Endpoints
 
-### Auth
-```
-POST /api/auth/register   Create account
-POST /api/auth/login      Sign in
-GET  /api/auth/me         Get current user
+### Auth (`/api/auth`)
+```text
+POST   /api/auth/register            Create account
+POST   /api/auth/login               Sign in
+GET    /api/auth/me                  Get current user
+POST   /api/auth/telegram/link-code  Generate one-time Telegram /connect code
+DELETE /api/auth/telegram            Disconnect linked Telegram account
 ```
 
-### Resources
-```
-GET    /api/resources              Get all resources (with filters)
-POST   /api/resources              Create resource
-PUT    /api/resources/:id          Update resource
-DELETE /api/resources/:id          Delete resource
-GET    /api/resources/digest       Weekly digest
-GET    /api/resources/tags         All unique tags
-POST   /api/resources/upload       Upload image to Cloudinary
-POST   /api/resources/process-screenshot   OCR + YouTube search pipeline
-POST   /api/resources/process-reel         Reel caption parser
-POST   /api/resources/save-reel-videos     Bulk save videos
-POST   /api/resources/youtube-details      Fetch video metadata by URL
-POST   /api/resources/auto-tag             AI tag suggestion
+### Resources (`/api/resources`, JWT protected)
+```text
+GET    /api/resources                    List resources (filters + hybrid semantic & keyword/entity search)
+POST   /api/resources                    Create resource & trigger async AI ingestion + semantic indexing
+GET    /api/resources/:id                Get single resource
+PUT    /api/resources/:id                Update resource & re-index embeddings on content edits
+DELETE /api/resources/:id                Delete resource
+GET    /api/resources/:id/related        Top semantically related resources ("Connected Ideas")
+POST   /api/resources/:id/ingest         Retry or trigger on-demand AI ingestion + indexing (202 Accepted)
+POST   /api/resources/:id/reindex        Re-index semantic chunks & embeddings for a resource (202 Accepted)
+POST   /api/resources/reindex            Backfill or re-index semantic embeddings across library (202 Accepted)
+GET    /api/resources/digest             Weekly digest (last 7 days grouped by day)
+GET    /api/resources/tags               All unique tags for current user
+POST   /api/resources/upload             Upload screenshot to Cloudinary
+POST   /api/resources/extract-text       Extract text via Tesseract OCR
+POST   /api/resources/search-youtube     Search YouTube videos
+POST   /api/resources/process-screenshot OCR + Groq metadata extraction + ranked YouTube match
+POST   /api/resources/process-reel       Instagram reel caption parser
+POST   /api/resources/save-reel-videos   Bulk save deduplicated videos & enqueue AI ingestion
+POST   /api/resources/youtube-details    Fetch YouTube metadata by URL
+POST   /api/resources/auto-tag           AI tag suggestions
 ```
 
 ---
 
 ## Deployment
 
-- **Backend** → [Render](https://render.com) — set all environment variables in Render dashboard
-- **Frontend** → [Vercel](https://vercel.com) — set `VITE_API_URL` to your Render backend URL
+- **Backend** → [Render](https://render.com) — configure all `server/.env` variables in the Render dashboard
+- **Frontend** → [Vercel](https://vercel.com) — set `VITE_API_URL` to your Render backend `/api` URL
 
 ---
 

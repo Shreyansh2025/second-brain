@@ -31,7 +31,7 @@ function AppContent() {
           <Layout>
             {(props) =>
               props.activeNav === 'settings' ? <Settings /> :
-              props.activeNav === 'digest' ? <Digest /> :
+              props.activeNav === 'digest' ? <Digest onEntityClick={props.onEntityClick} /> :
               <Dashboard {...props} />
             }
             

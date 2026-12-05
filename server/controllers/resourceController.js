@@ -10,6 +10,14 @@ import {
   searchYouTube,
 } from '../utils/youtube.js'
 import { analyzeScreenshot } from '../services/screenshotProcessor.js'
+import { enqueueContentIngestion, shouldIngestResource } from '../services/contentIngestor.js'
+import {
+  backfillUserEmbeddings,
+  enqueueSemanticIndexing,
+  getHydratedRelatedResources,
+  maybeTriggerBackgroundBackfill,
+  searchUserResourcesHybrid,
+} from '../services/semanticIndexer.js'
 import { emitToUser } from '../utils/socket.js'
 
 let groqClient = null
@@ -64,15 +72,30 @@ export const createResource = async (req, res) => {
       return res.status(400).json({ success: false, message: 'type and title are required' })
     }
 
-  const resource = await Resource.create({
-    userId: req.user._id,
-    type, title, description, url, body, tags: tags ?? [],
-    platform, videoId, channel, thumbnail, siteName,
-    imageUrl, extractedText, customType,
-    isFavorite: false,
-  })
-  // Notify connected clients of this user
+    const resolvedVideoId = videoId || (url ? extractYoutubeVideoId(url) : undefined) || undefined
+    const candidateData = {
+      userId: req.user._id,
+      type, title, description, url, body, tags: tags ?? [],
+      platform: platform || (resolvedVideoId ? 'youtube' : undefined),
+      videoId: resolvedVideoId,
+      channel, thumbnail, siteName,
+      imageUrl, extractedText, customType,
+      isFavorite: false,
+    }
+
+    const willIngest = shouldIngestResource(candidateData)
+    candidateData.ingestionStatus = willIngest ? 'pending' : 'ready'
+    candidateData.embeddingStatus = 'pending'
+
+    const resource = await Resource.create(candidateData)
+    // Notify connected clients of this user
     emitToUser(resource.userId, 'resource:added', resource)
+
+    if (willIngest) {
+      enqueueContentIngestion(resource._id)
+    } else {
+      enqueueSemanticIndexing(resource._id)
+    }
 
     res.status(201).json({ success: true, data: resource })
   } catch (error) {
@@ -80,44 +103,37 @@ export const createResource = async (req, res) => {
   }
 }
 
-// GET ALL (with pagination + regex search)
+// GET ALL (with pagination + hybrid semantic & keyword search)
 export const getResources = async (req, res) => {
   try {
     const { type, platform, tags, isFavorite, search, page = 1, limit = 30 } = req.query
-    let filter = {}
-    if (req.user) filter.userId = req.user._id
-    if (type) filter.type = type
-    if (platform) filter.platform = platform
-    if (isFavorite) filter.isFavorite = isFavorite === 'true'
-    if (tags) filter.tags = { $in: tags.split(',') }
+    const baseFilter = {}
+    if (type) baseFilter.type = type
+    if (platform) baseFilter.platform = platform
+    if (isFavorite) baseFilter.isFavorite = isFavorite === 'true'
+    if (tags) baseFilter.tags = { $in: tags.split(',') }
 
-    // Regex search — matches partial words, case-insensitive
-    // This fixes the issue where "How to" returned no results because
-    // MongoDB $text search ignores stop words like "to", "a", "the"
-    if (search && search.trim()) {
-      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      const regex = { $regex: escaped, $options: 'i' }
-      filter.$or = [
-        { title: regex },
-        { description: regex },
-        { channel: regex },
-        { body: regex },
-        { tags: regex },
-        { extractedText: regex },
-        { siteName: regex },
-      ]
+    if (req.user?._id) {
+      maybeTriggerBackgroundBackfill(req.user._id)
     }
 
-    const skip = (Number(page) - 1) * Number(limit)
-    const [resources, total] = await Promise.all([
-      Resource.find(filter).sort({ createdAt: -1 }).skip(skip).limit(Number(limit)),
-      Resource.countDocuments(filter),
-    ])
+    const result = await searchUserResourcesHybrid({
+      userId: req.user?._id,
+      baseFilter,
+      search: search || '',
+      page: Number(page) || 1,
+      limit: Number(limit) || 30,
+    })
 
     res.status(200).json({
       success: true,
-      data: resources,
-      pagination: { total, page: Number(page), pages: Math.ceil(total / Number(limit)) },
+      data: result.resources,
+      pagination: {
+        total: result.total,
+        page: result.page,
+        pages: result.pages,
+      },
+      searchMode: result.searchMode,
     })
   } catch (error) {
     res.status(400).json({ success: false, message: error.message })
@@ -193,6 +209,23 @@ export const updateResource = async (req, res) => {
       })
     }
 
+    const semanticImpactFields = [
+      'title',
+      'description',
+      'tags',
+      'url',
+      'siteName',
+      'channel',
+      'extractedText',
+      'body',
+    ]
+    const needsReindex = semanticImpactFields.some((field) =>
+      Object.prototype.hasOwnProperty.call(updates, field)
+    )
+    if (needsReindex) {
+      updates.embeddingStatus = 'pending'
+    }
+
     const resource = await Resource.findOneAndUpdate(
       {
         _id: req.params.id,
@@ -213,6 +246,9 @@ export const updateResource = async (req, res) => {
     }
 
     emitToUser(resource.userId, 'resource:updated', resource)
+    if (needsReindex) {
+      enqueueSemanticIndexing(resource._id)
+    }
 
     res.status(200).json({
       success: true,
@@ -469,6 +505,8 @@ export const saveReelVideos = async (req, res) => {
       url: video.url,
       tags: tags || [],
       isFavorite: false,
+      ingestionStatus: 'pending',
+      embeddingStatus: 'pending',
       userId: req.user._id,
     }))
 
@@ -494,9 +532,10 @@ export const saveReelVideos = async (req, res) => {
       message: `${saved.length} videos saved`,
       data: saved,
     })
-    // Notify for each saved resource
+    // Notify and enqueue background AI ingestion for each saved resource
     saved.forEach(r => {
       emitToUser(r.userId, 'resource:added', r)
+      enqueueContentIngestion(r._id)
     })
   } catch (error) {
     res.status(500).json({ success: false, message: error.message })
@@ -608,5 +647,132 @@ export const getDailyDigest = async (req, res) => {
     })
   } catch (error) {
     res.status(500).json({ success: false, message: error.message })
+  }
+}
+
+// RE-TRIGGER / ON-DEMAND CONTENT INGESTION
+export const triggerResourceIngestion = async (req, res) => {
+  try {
+    const resource = await Resource.findOne({
+      _id: req.params.id,
+      userId: req.user._id,
+    })
+
+    if (!resource) {
+      return res.status(404).json({
+        success: false,
+        message: 'Resource not found',
+      })
+    }
+
+    if (!shouldIngestResource(resource)) {
+      return res.status(400).json({
+        success: false,
+        message: 'This resource does not have external content or enough text to summarize',
+      })
+    }
+
+    const updated = await Resource.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        userId: req.user._id,
+      },
+      { $set: { ingestionStatus: 'pending', embeddingStatus: 'pending' } },
+      { returnDocument: 'after' }
+    )
+
+    emitToUser(updated.userId, 'resource:updated', updated)
+    enqueueContentIngestion(updated._id)
+
+    res.status(202).json({
+      success: true,
+      data: updated,
+    })
+  } catch (error) {
+    const status = error.name === 'CastError' ? 400 : 500
+    res.status(status).json({
+      success: false,
+      message: status === 400 ? 'Invalid resource ID' : 'Failed to start content ingestion',
+    })
+  }
+}
+
+// GET SEMANTICALLY RELATED RESOURCES ("CONNECTED IDEAS")
+export const getRelatedResources = async (req, res) => {
+  try {
+    const limit = Math.max(1, Math.min(8, Number(req.query.limit) || 4))
+    const related = await getHydratedRelatedResources(req.params.id, req.user._id, { limit })
+
+    if (related === null) {
+      return res.status(404).json({
+        success: false,
+        message: 'Resource not found',
+      })
+    }
+
+    res.status(200).json({
+      success: true,
+      data: related,
+    })
+  } catch (error) {
+    const status = error.name === 'CastError' ? 400 : 500
+    res.status(status).json({
+      success: false,
+      message: status === 400 ? 'Invalid resource ID' : 'Failed to load related resources',
+    })
+  }
+}
+
+// RE-INDEX SEMANTIC EMBEDDINGS FOR A SINGLE RESOURCE
+export const triggerResourceReindex = async (req, res) => {
+  try {
+    const updated = await Resource.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        userId: req.user._id,
+      },
+      { $set: { embeddingStatus: 'pending' } },
+      { returnDocument: 'after' }
+    )
+
+    if (!updated) {
+      return res.status(404).json({
+        success: false,
+        message: 'Resource not found',
+      })
+    }
+
+    emitToUser(updated.userId, 'resource:updated', updated)
+    enqueueSemanticIndexing(updated._id)
+
+    res.status(202).json({
+      success: true,
+      data: updated,
+    })
+  } catch (error) {
+    const status = error.name === 'CastError' ? 400 : 500
+    res.status(status).json({
+      success: false,
+      message: status === 400 ? 'Invalid resource ID' : 'Failed to start semantic indexing',
+    })
+  }
+}
+
+// BACKFILL / RE-INDEX SEMANTIC EMBEDDINGS ACROSS USER LIBRARY
+export const backfillResourcesSemanticIndex = async (req, res) => {
+  try {
+    const force = Boolean(req.body?.force)
+    const limit = Math.max(1, Math.min(100, Number(req.body?.limit) || 30))
+    const result = await backfillUserEmbeddings(req.user._id, { force, limit })
+
+    res.status(202).json({
+      success: true,
+      data: result,
+    })
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to queue semantic backfill',
+    })
   }
 }

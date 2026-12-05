@@ -1,13 +1,13 @@
 import crypto from 'crypto'
-import dns from 'dns/promises'
-import net from 'net'
 import { Telegraf } from 'telegraf'
 import Groq from 'groq-sdk'
 import Resource from '../models/Resource.js'
 import User from '../models/User.js'
 import { analyzeScreenshot } from '../services/screenshotProcessor.js'
-import { decodeHtml } from '../utils/decodeHtml.js'
+import { enqueueContentIngestion, shouldIngestResource } from '../services/contentIngestor.js'
+import { enqueueSemanticIndexing, searchUserResourcesHybrid } from '../services/semanticIndexer.js'
 import { emitToUser } from '../utils/socket.js'
+import { fetchSafePageTitle } from '../utils/urlSafety.js'
 import {
   cleanOcrChannel,
   cleanOcrTitle,
@@ -33,8 +33,6 @@ const getUser = async (telegramId) => {
   return await User.findOne({ telegramId: String(telegramId) })
 }
 
-const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
 const makeFallbackTitle = (text, fallback = 'Untitled note') => {
   const firstLine = (text || '')
     .split('\n')
@@ -45,105 +43,56 @@ const makeFallbackTitle = (text, fallback = 'Untitled note') => {
   return firstLine.length > 60 ? `${firstLine.slice(0, 60)}...` : firstLine
 }
 
-const isPrivateIp = (ip) => {
-  if (!ip) return true
-  const normalized = ip.toLowerCase()
+const formatTelegramSummaryUpdate = (baseMessage, updatedResource, error) => {
+  const bullets = Array.isArray(updatedResource?.summary)
+    ? updatedResource.summary.filter(Boolean).slice(0, 3)
+    : []
+  const entities = Array.isArray(updatedResource?.keyEntities)
+    ? updatedResource.keyEntities.filter(Boolean).slice(0, 5)
+    : []
 
-  if (normalized.startsWith('::ffff:')) {
-    const mapped = normalized.slice(7)
-    return net.isIP(mapped) === 4 ? isPrivateIp(mapped) : true
+  if (error || updatedResource?.ingestionStatus === 'failed' || bullets.length === 0) {
+    return `${baseMessage}\n⚠️ AI summary unavailable`.slice(0, MAX_TELEGRAM_MESSAGE_LENGTH)
   }
 
-  const version = net.isIP(normalized)
-  if (version === 4) {
-    const [a, b] = normalized.split('.').map(Number)
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      a >= 224
-    )
+  const lines = [
+    baseMessage,
+    '',
+    '✨ TL;DR:',
+    ...bullets.map((bullet) => `• ${bullet}`),
+  ]
+
+  if (entities.length > 0) {
+    lines.push(`🔎 ${entities.join(' · ')}`)
   }
 
-  if (version === 6) {
-    return (
-      normalized === '::' ||
-      normalized === '::1' ||
-      normalized.startsWith('fc') ||
-      normalized.startsWith('fd') ||
-      /^fe[89ab]/.test(normalized) ||
-      normalized.startsWith('ff')
-    )
-  }
-
-  return true
+  const combined = lines.join('\n')
+  return combined.length > MAX_TELEGRAM_MESSAGE_LENGTH
+    ? `${combined.slice(0, MAX_TELEGRAM_MESSAGE_LENGTH - 1)}…`
+    : combined
 }
 
-const isSafeExternalUrl = async (rawUrl) => {
-  try {
-    const parsed = new URL(rawUrl)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
-
-    const host = parsed.hostname.toLowerCase()
-    if (
-      host === 'localhost' ||
-      host.endsWith('.localhost') ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal')
-    ) {
-      return false
+const replyAndQueueIngestion = async (ctx, baseMessage, resource) => {
+  if (!resource || resource.ingestionStatus !== 'pending') {
+    if (resource?._id) {
+      enqueueSemanticIndexing(resource._id)
     }
-
-    if (net.isIP(host)) {
-      return !isPrivateIp(host)
-    }
-
-    const records = await dns.lookup(host, { all: true })
-    if (!records || records.length === 0) return false
-
-    return records.every((record) => !isPrivateIp(record.address))
-  } catch {
-    return false
+    return await ctx.reply(baseMessage)
   }
-}
 
-const fetchSafePageTitle = async (rawUrl) => {
-  const fallback = new URL(rawUrl).hostname
+  const sentMsg = await ctx.reply(`${baseMessage}\n🧠 Summarizing in background...`)
 
-  try {
-    let currentUrl = rawUrl
+  enqueueContentIngestion(resource._id, {
+    onComplete: async (updated, err) => {
+      if (!sentMsg?.chat?.id || !sentMsg?.message_id) return
+      const nextText = formatTelegramSummaryUpdate(baseMessage, updated, err)
+      await ctx.telegram
+        .editMessageText(sentMsg.chat.id, sentMsg.message_id, undefined, nextText)
+        .catch(() => {})
+    },
+  })
 
-    for (let hops = 0; hops < 4; hops++) {
-      if (!(await isSafeExternalUrl(currentUrl))) return fallback
-
-      const res = await fetch(currentUrl, {
-        redirect: 'manual',
-        signal: AbortSignal.timeout(5000),
-      })
-
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location')
-        if (!location) return fallback
-        currentUrl = new URL(location, currentUrl).href
-        continue
-      }
-
-      if (!res.ok) return fallback
-
-      const html = await res.text()
-      const match = html.match(/<title[^>]*>([^<]+)<\/title>/i)
-      const decoded = match ? decodeHtml(match[1]).replace(/\s+/g, ' ').trim() : ''
-      return decoded || fallback
-    }
-
-    return fallback
-  } catch {
-    return fallback
-  }
+  return sentMsg
 }
 
 const getAutoTags = async (title) => {
@@ -455,17 +404,25 @@ export const setupBot = () => {
 
       if (!query) return await ctx.reply('Usage: /search discipline')
 
-      const regex = { $regex: escapeRegex(query), $options: 'i' }
-      const resources = await Resource.find({
+      const result = await searchUserResourcesHybrid({
         userId: user._id,
-        $or: [{ title: regex }, { tags: regex }, { body: regex }, { extractedText: regex }],
-      }).limit(5)
+        search: query,
+        page: 1,
+        limit: 5,
+      })
+      const resources = result.resources
 
       if (resources.length === 0) return await ctx.reply(`No results for "${query}"`)
 
       const list = resources.map((r) => {
         const icon = r.type === 'video' ? '▶️' : r.type === 'link' ? '🔗' : '📝'
-        return `${icon} ${r.title}${r.url ? '\n' + r.url : ''}`
+        const matchLabel =
+          r.searchMeta?.matchType === 'semantic' && r.searchMeta?.semanticScore > 0
+            ? ` (${Math.round(r.searchMeta.semanticScore * 100)}% semantic)`
+            : r.searchMeta?.matchType === 'hybrid' && r.searchMeta?.score > 0
+              ? ` (${Math.round(r.searchMeta.score * 100)}% match)`
+              : ''
+        return `${icon} ${r.title}${matchLabel}${r.url ? '\n' + r.url : ''}`
       }).join('\n\n')
 
       await ctx.reply(`Results for "${query}":\n\n${list}`)
@@ -507,12 +464,13 @@ export const setupBot = () => {
             thumbnail: video.thumbnail,
             url: video.url,
             tags,
+            ingestionStatus: 'pending',
+            embeddingStatus: 'pending',
           })
           emitToUser(user._id, 'resource:added', resource)
 
-          return await ctx.reply(
-            `✅ Saved!\n\n▶️ ${video.title}\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
-          )
+          const baseMessage = `✅ Saved!\n\n▶️ ${video.title}\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
+          return await replyAndQueueIngestion(ctx, baseMessage, resource)
         }
 
         const customTitle = text.replace(url, '').trim()
@@ -527,25 +485,31 @@ export const setupBot = () => {
           url,
           siteName,
           tags,
+          ingestionStatus: 'pending',
+          embeddingStatus: 'pending',
         })
         emitToUser(user._id, 'resource:added', resource)
 
-        return await ctx.reply(
-          `✅ Saved!\n\n🔗 ${title}\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
-        )
+        const baseMessage = `✅ Saved!\n\n🔗 ${title}\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
+        return await replyAndQueueIngestion(ctx, baseMessage, resource)
       }
 
       const tags = await getAutoTags(text.slice(0, 100))
-      const resource = await Resource.create({
+      const noteData = {
         userId: user._id,
         type: 'note',
         title: makeFallbackTitle(text),
         body: text,
         tags,
-      })
+        embeddingStatus: 'pending',
+      }
+      noteData.ingestionStatus = shouldIngestResource(noteData) ? 'pending' : 'ready'
+
+      const resource = await Resource.create(noteData)
       emitToUser(user._id, 'resource:added', resource)
 
-      await ctx.reply(`✅ Note saved!\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`)
+      const baseMessage = `✅ Note saved!\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
+      await replyAndQueueIngestion(ctx, baseMessage, resource)
     } catch (err) {
       console.error('Bot text error:', err)
       await ctx.reply('❌ Failed to save. Try again.')
@@ -603,18 +567,19 @@ export const setupBot = () => {
               url: video.url,
               extractedText,
               tags,
+              ingestionStatus: 'pending',
+              embeddingStatus: 'pending',
             })
             emitToUser(user._id, 'resource:added', resource)
-            return await ctx.reply(
-              `✅ Found and saved!\n\n▶️ ${video.title}\n🔗 ${video.url}\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
-            )
+            const baseMessage = `✅ Found and saved!\n\n▶️ ${video.title}\n🔗 ${video.url}\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
+            return await replyAndQueueIngestion(ctx, baseMessage, resource)
           }
         }
       }
 
       if (foundUrls.length >= 1) {
         const tags = await getAutoTags(extractedText.slice(0, 100))
-        const savedTitles = []
+        const savedResources = []
 
         for (const url of foundUrls.slice(0, 10)) {
           try {
@@ -628,17 +593,26 @@ export const setupBot = () => {
               siteName,
               extractedText,
               tags,
+              ingestionStatus: 'pending',
+              embeddingStatus: 'pending',
             })
             emitToUser(user._id, 'resource:added', resource)
-            savedTitles.push(title)
+            savedResources.push(resource)
           } catch {
             continue
           }
         }
 
-        if (savedTitles.length > 0) {
+        if (savedResources.length === 1) {
+          const single = savedResources[0]
+          const baseMessage = `✅ Saved 1 link!\n\n🔗 ${single.title}`
+          return await replyAndQueueIngestion(ctx, baseMessage, single)
+        }
+
+        if (savedResources.length > 1) {
+          savedResources.forEach((r) => enqueueContentIngestion(r._id))
           return await ctx.reply(
-            `✅ Saved ${savedTitles.length} link${savedTitles.length > 1 ? 's' : ''}!\n\n${savedTitles.map((t) => `🔗 ${t}`).join('\n')}`
+            `✅ Saved ${savedResources.length} links!\n\n${savedResources.map((r) => `🔗 ${r.title}`).join('\n')}\n\n🧠 AI summaries are generating in the background.`
           )
         }
       }
@@ -649,19 +623,22 @@ export const setupBot = () => {
 
       if (isNotVideo) {
         const tags = await getAutoTags(extractedText.slice(0, 100))
-        const resource = await Resource.create({
+        const noteData = {
           userId: user._id,
           type: 'note',
           title: makeFallbackTitle(extractedText, 'Image note'),
           body: extractedText,
           extractedText,
           tags,
-        })
+          embeddingStatus: 'pending',
+        }
+        noteData.ingestionStatus = shouldIngestResource(noteData) ? 'pending' : 'ready'
+
+        const resource = await Resource.create(noteData)
         emitToUser(user._id, 'resource:added', resource)
 
-        return await ctx.reply(
-          `✅ Saved as note!\n\n📝 Text extracted from image\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}\n\nPreview:\n${extractedText.slice(0, 150)}`
-        )
+        const baseMessage = `✅ Saved as note!\n\n📝 Text extracted from image\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}\n\nPreview:\n${extractedText.slice(0, 150)}`
+        return await replyAndQueueIngestion(ctx, baseMessage, resource)
       }
 
       // 5. Search & rank top YouTube candidates using title, channel, views, and upload age
@@ -696,28 +673,32 @@ export const setupBot = () => {
           url: matchedVideo.url,
           extractedText,
           tags,
+          ingestionStatus: 'pending',
+          embeddingStatus: 'pending',
         })
         emitToUser(user._id, 'resource:added', resource)
 
-        return await ctx.reply(
-          `✅ Found and saved!\n\n▶️ ${matchedVideo.title}\n🔗 ${matchedVideo.url}\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
-        )
+        const baseMessage = `✅ Found and saved!\n\n▶️ ${matchedVideo.title}\n🔗 ${matchedVideo.url}\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
+        return await replyAndQueueIngestion(ctx, baseMessage, resource)
       }
 
       const tags = await getAutoTags(extractedText.slice(0, 100))
-      const resource = await Resource.create({
+      const fallbackNoteData = {
         userId: user._id,
         type: 'note',
         title: makeFallbackTitle(extractedText, 'Image note'),
         body: extractedText,
         extractedText,
         tags,
-      })
+        embeddingStatus: 'pending',
+      }
+      fallbackNoteData.ingestionStatus = shouldIngestResource(fallbackNoteData) ? 'pending' : 'ready'
+
+      const resource = await Resource.create(fallbackNoteData)
       emitToUser(user._id, 'resource:added', resource)
 
-      await ctx.reply(
-        `✅ Saved as note!\n\n📝 No video found, saved text instead\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
-      )
+      const baseMessage = `✅ Saved as note!\n\n📝 No video found, saved text instead\n🏷️ ${tags.length > 0 ? tags.join(', ') : 'no tags'}`
+      await replyAndQueueIngestion(ctx, baseMessage, resource)
     } catch (err) {
       console.error('Bot photo error:', err)
       await ctx.reply('❌ Failed to process image.')

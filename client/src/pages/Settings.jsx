@@ -10,11 +10,12 @@ const SHORTCUTS = [
 ]
 
 const STACK = [
-  { label: 'Frontend', value: 'React + Vite + Tailwind v4' },
-  { label: 'Backend', value: 'Node.js + Express 5' },
-  { label: 'Database', value: 'MongoDB + Mongoose' },
-  { label: 'AI (auto-tag)', value: 'Groq — LLaMA 3.1 8B' },
+  { label: 'Frontend', value: 'React 19 + Vite 8 + Tailwind v4' },
+  { label: 'Backend', value: 'Node.js + Express 4 + Socket.IO' },
+  { label: 'Database', value: 'MongoDB Atlas + Mongoose' },
+  { label: 'AI Synthesis', value: 'Groq LLM (auto-tag + 3-bullet TL;DR + entities)' },
   { label: 'OCR', value: 'Tesseract.js' },
+  { label: 'Bot', value: 'Telegram (Telegraf)' },
   { label: 'Image storage', value: 'Cloudinary' },
   { label: 'Video search', value: 'YouTube Data API v3' },
 ]
@@ -248,11 +249,12 @@ export default function Settings() {
               <i className="ti ti-brain text-white text-xs" />
             </div>
             <span className="text-sm text-[#e0e0e0] font-medium">Second Brain</span>
-            <span className="text-[10px] text-[#444] ml-auto">v1.0</span>
+            <span className="text-[10px] text-[#444] ml-auto">v2.0 · Phase 1</span>
           </div>
           <p className="text-xs text-[#555] leading-relaxed">
             Your personal knowledge hub. Save YouTube videos, Instagram reels,
-            links, and notes — all in one place, automatically tagged by AI.
+            links, and notes via web or Telegram — automatically summarized,
+            tagged, and indexed with key entities by AI.
           </p>
           <div className="pt-1 flex items-center gap-1 text-[10px] text-[#333]">
             <i className="ti ti-heart text-[#D4537E] text-xs" />
@@ -266,9 +268,9 @@ export default function Settings() {
         <p className="text-[10px] text-[#444] uppercase tracking-widest mb-3">Upcoming features</p>
         <div className="bg-[#1a1a1a] border border-[#222] rounded-lg overflow-hidden">
           {[
-            { icon: 'ti-user', label: 'User login & accounts', status: 'planned' },
-            { icon: 'ti-bell', label: 'Daily digest email', status: 'planned' },
-            { icon: 'ti-archive', label: 'Export library as JSON', status: 'planned' },
+            { icon: 'ti-message-chatbot', label: 'Chat with your Second Brain (RAG)', status: 'planned' },
+            { icon: 'ti-vector-triangle', label: 'Semantic vector search & related links', status: 'planned' },
+            { icon: 'ti-archive', label: 'Export library as Markdown / JSON', status: 'planned' },
             { icon: 'ti-device-mobile', label: 'Mobile app (PWA)', status: 'planned' },
           ].map((f, i, arr) => (
             <div

@@ -5,14 +5,19 @@ server/node_modules/
 
 # Environment files - NEVER commit these
 .env
+.env.*
+!.env.example
 client/.env
+client/.env.*
 server/.env
-.env.local
-.env.production
+server/.env.*
 
-# Build output
+# Build & test output
+dist/
 client/dist/
+server/dist/
 client/.vite/
+coverage/
 
 # Logs
 *.log
@@ -22,6 +27,12 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
-# Tesseract trained data (large file)
+# Local scratchpads, OCR data, and temporary prototype exports
 server/eng.traineddata
 CONTEXT.md
+stitch/
+prototypes/
+*.stitch
+stitch_*.zip
+tmp/
+*.tmp

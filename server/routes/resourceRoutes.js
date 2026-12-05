@@ -16,6 +16,10 @@ import {
     getTags,
     getYoutubeDetails,
     getDailyDigest,
+    triggerResourceIngestion,
+    getRelatedResources,
+    triggerResourceReindex,
+    backfillResourcesSemanticIndex,
 } from '../controllers/resourceController.js'
 import { upload } from '../config/cloudinary.js'
 import { protect } from '../middleware/auth.js'
@@ -40,6 +44,10 @@ router.post('/process-reel', aiLimiter, processReel)
 router.post('/save-reel-videos', saveReelVideos)
 router.post('/auto-tag', aiLimiter, autoTag)
 router.get('/digest', getDailyDigest)
+router.post('/reindex', aiLimiter, backfillResourcesSemanticIndex)
+router.get('/:id/related', getRelatedResources)
+router.post('/:id/ingest', aiLimiter, triggerResourceIngestion)
+router.post('/:id/reindex', aiLimiter, triggerResourceReindex)
 router.route('/:id').get(getResource).put(updateResource).delete(deleteResource)
 
 export default router

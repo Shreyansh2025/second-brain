@@ -11,10 +11,16 @@ export default function Layout({ children }) {
   const [showSidebar, setShowSidebar] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
-  const searchDebounceRef = useRef(null)
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const searchInputRef = useRef(null)
   const { logout } = useAuth()
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery)
+    }, searchQuery ? 350 : 0)
+    return () => clearTimeout(timer)
+  }, [searchQuery])
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -56,12 +62,19 @@ export default function Layout({ children }) {
   }, [showModal, searchQuery])
 
   const handleSearchChange = (e) => {
-    const val = e.target.value
-    setSearchQuery(val)
-    clearTimeout(searchDebounceRef.current)
-    searchDebounceRef.current = setTimeout(() => {
-      setDebouncedSearch(val)
-    }, 400)
+    setSearchQuery(e.target.value)
+  }
+
+  const handleClearSearch = () => {
+    setSearchQuery('')
+    setDebouncedSearch('')
+  }
+
+  const handleEntityClick = (entity) => {
+    if (!entity) return
+    setActiveNav('all')
+    setSearchQuery(entity)
+    setDebouncedSearch(entity)
   }
 
   const handleNavigate = (key) => {
@@ -104,26 +117,34 @@ export default function Layout({ children }) {
             <i className="ti ti-menu-2 text-sm" />
           </button>
 
-          <span className="text-sm font-medium text-[#e0e0e0] truncate">
+          <span className="text-sm font-medium text-[#e0e0e0] truncate shrink-0 max-w-[110px] sm:max-w-none">
             {activeNav === 'all' ? 'All resources' : activeNav.startsWith('tag:')
               ? `#${activeNav.replace('tag:', '')}`
               : activeNav.charAt(0).toUpperCase() + activeNav.slice(1)}
           </span>
 
-          <div className="flex-1 max-w-xs ml-2 h-7 bg-[#1a1a1a] border border-[#242424] rounded-md hidden sm:flex items-center px-2 gap-2 focus-within:border-[#534AB7] transition-colors">
-            <i className="ti ti-search text-[#444] text-xs" />
+          <div className="flex-1 max-w-sm ml-1 sm:ml-2 h-7 bg-[#1a1a1a] border border-[#242424] rounded-md flex items-center px-2 gap-1.5 focus-within:border-[#534AB7] transition-colors min-w-0">
+            <i className="ti ti-search text-[#555] text-xs shrink-0" />
             <input
               ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={handleSearchChange}
-              placeholder="Search everything..."
-              className="flex-1 bg-transparent text-xs text-[#ccc] placeholder-[#333] outline-none"
+              placeholder="Search by meaning, entities, or tags..."
+              className="flex-1 min-w-0 bg-transparent text-xs text-[#ccc] placeholder-[#4a4a4a] outline-none"
             />
-            {searchQuery && (
-              <button onClick={() => { setSearchQuery(''); setDebouncedSearch('') }}>
-                <i className="ti ti-x text-[#444] text-xs hover:text-[#888]" />
+            {searchQuery ? (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => { setSearchQuery(''); setDebouncedSearch('') }}
+              >
+                <i className="ti ti-x text-[#555] text-xs hover:text-[#aaa]" />
               </button>
+            ) : (
+              <span className="hidden md:inline text-[10px] font-mono text-[#4a4a4a] px-1 py-0.5 rounded bg-[#141414] border border-[#242424] shrink-0">
+                Ctrl+K
+              </span>
             )}
           </div>
 
@@ -138,7 +159,13 @@ export default function Layout({ children }) {
           </div>
         </div>
 
-        {children({ activeNav, searchQuery: debouncedSearch , refreshKey})}
+        {children({
+          activeNav,
+          searchQuery: debouncedSearch,
+          refreshKey,
+          onEntityClick: handleEntityClick,
+          onClearSearch: handleClearSearch,
+        })}
       </main>
 
       {showModal && (
