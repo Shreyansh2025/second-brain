@@ -77,6 +77,14 @@ export default function Layout({ children }) {
     setDebouncedSearch(entity)
   }
 
+  const handleTopicClick = (topicRef) => {
+    if (!topicRef) return
+    setSearchQuery('')
+    setDebouncedSearch('')
+    setActiveNav(`topic:${topicRef}`)
+    setShowSidebar(false)
+  }
+
   const handleNavigate = (key) => {
     setActiveNav(key)
     setShowSidebar(false)
@@ -118,9 +126,13 @@ export default function Layout({ children }) {
           </button>
 
           <span className="text-sm font-medium text-[#e0e0e0] truncate shrink-0 max-w-[110px] sm:max-w-none">
-            {activeNav === 'all' ? 'All resources' : activeNav.startsWith('tag:')
-              ? `#${activeNav.replace('tag:', '')}`
-              : activeNav.charAt(0).toUpperCase() + activeNav.slice(1)}
+            {activeNav === 'all'
+              ? 'All resources'
+              : activeNav === 'topics' || activeNav.startsWith('topic:')
+                ? 'Topic Tree'
+                : activeNav.startsWith('tag:')
+                  ? `#${activeNav.replace('tag:', '')}`
+                  : activeNav.charAt(0).toUpperCase() + activeNav.slice(1)}
           </span>
 
           <div className="flex-1 max-w-sm ml-1 sm:ml-2 h-7 bg-[#1a1a1a] border border-[#242424] rounded-md flex items-center px-2 gap-1.5 focus-within:border-[#534AB7] transition-colors min-w-0">
@@ -164,6 +176,7 @@ export default function Layout({ children }) {
           searchQuery: debouncedSearch,
           refreshKey,
           onEntityClick: handleEntityClick,
+          onTopicClick: handleTopicClick,
           onClearSearch: handleClearSearch,
         })}
       </main>

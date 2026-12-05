@@ -56,6 +56,7 @@ export default function Dashboard({
   searchQuery = '',
   refreshKey = 0,
   onEntityClick,
+  onTopicClick,
   onClearSearch,
 }) {
   const { counts, refresh } = useResources()
@@ -331,6 +332,7 @@ export default function Dashboard({
               onUpdated={handleResourceUpdated}
               onSelect={handleSelectResource}
               onEntityClick={onEntityClick}
+              onTopicClick={onTopicClick}
             />
           ))}
         </div>
@@ -345,6 +347,7 @@ export default function Dashboard({
           onDelete={handleDelete}
           onUpdated={handleResourceUpdated}
           onEntityClick={onEntityClick}
+          onTopicClick={onTopicClick}
           onSelectResource={handleSelectResource}
         />
       )}

@@ -5,6 +5,7 @@ import Dashboard from './pages/Dashboard'
 import Settings from './pages/Settings'
 import AuthModal from './components/AuthModal'
 import Digest from './pages/Digest'
+import Topics from './pages/Topics'
 import { useAuth } from './hooks/useAuth'
 
 function AppContent() {
@@ -30,11 +31,20 @@ function AppContent() {
         <ResourceProvider key={user?._id ?? 'guest'}>
           <Layout>
             {(props) =>
-              props.activeNav === 'settings' ? <Settings /> :
-              props.activeNav === 'digest' ? <Digest onEntityClick={props.onEntityClick} /> :
-              <Dashboard {...props} />
+              props.activeNav === 'settings' ? (
+                <Settings />
+              ) : props.activeNav === 'digest' ? (
+                <Digest
+                  onEntityClick={props.onEntityClick}
+                  onTopicClick={props.onTopicClick}
+                />
+              ) : props.activeNav === 'topics' ||
+                props.activeNav?.startsWith('topic:') ? (
+                <Topics {...props} />
+              ) : (
+                <Dashboard {...props} />
+              )
             }
-            
           </Layout>
         </ResourceProvider>
       </div>

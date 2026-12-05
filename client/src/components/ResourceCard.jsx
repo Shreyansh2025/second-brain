@@ -98,6 +98,7 @@ export default function ResourceCard({
   onUpdated,
   onSelect,
   onEntityClick,
+  onTopicClick,
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
@@ -341,10 +342,28 @@ export default function ResourceCard({
             </div>
           )}
 
-          {/* Phase 1: Key Entity Chips */}
-          {keyEntities.length > 0 && (
+          {/* Phase 3: Primary Topic & Phase 1: Key Entity Chips */}
+          {(resource.primaryTopic || keyEntities.length > 0) && (
             <div className="flex flex-wrap gap-1 mb-2">
-              {keyEntities.slice(0, 4).map((entity) => (
+              {resource.primaryTopic && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (onTopicClick) {
+                      onTopicClick(resource.primaryTopic)
+                    } else {
+                      onEntityClick?.(resource.primaryTopic)
+                    }
+                  }}
+                  className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#18221e] border border-[#1D9E75]/40 text-[#5DCAA5] hover:border-[#5DCAA5] hover:text-white transition-colors inline-flex items-center gap-0.5"
+                  title={`Open "${resource.primaryTopic}" in Topic Tree`}
+                >
+                  <i className="ti ti-sitemap text-[9px]" />
+                  {resource.primaryTopic}
+                </button>
+              )}
+              {keyEntities.slice(0, 3).map((entity) => (
                 <button
                   key={entity}
                   type="button"
@@ -358,9 +377,9 @@ export default function ResourceCard({
                   {entity}
                 </button>
               ))}
-              {keyEntities.length > 4 && (
+              {keyEntities.length > 3 && (
                 <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#181824] text-[#6d68a8]">
-                  +{keyEntities.length - 4}
+                  +{keyEntities.length - 3}
                 </span>
               )}
             </div>

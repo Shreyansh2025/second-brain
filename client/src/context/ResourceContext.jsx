@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react'
-import { getResources, getTags } from '../services/resourceService'
-import { dummyResources } from '../data/dummyData'
+import { getResources, getTags, getTopics } from '../services/resourceService'
+import { dummyResources, dummyTopics } from '../data/dummyData'
 import { ResourceContext } from './resource-context.js'
 
 const DEFAULT_TAGS = ['coding', 'self-help', 'career', 'discipline']
@@ -8,14 +8,16 @@ const DEFAULT_TAGS = ['coding', 'self-help', 'career', 'discipline']
 const hasToken = () => Boolean(localStorage.getItem('token'))
 
 async function fetchResourceData() {
-  const [resourcesResponse, tagsResponse] = await Promise.all([
+  const [resourcesResponse, tagsResponse, topicsResponse] = await Promise.all([
     getResources({ limit: 1000 }),
     getTags(),
+    getTopics().catch(() => ({ data: { data: [] } })),
   ])
 
   return {
-    resources: resourcesResponse.data.data,
-    tags: tagsResponse.data.data,
+    resources: resourcesResponse.data.data || [],
+    tags: tagsResponse.data.data || [],
+    topics: topicsResponse.data?.data || [],
   }
 }
 
@@ -28,12 +30,17 @@ export function ResourceProvider({ children }) {
     hasToken() ? [] : DEFAULT_TAGS
   )
 
+  const [topicCount, setTopicCount] = useState(() =>
+    hasToken() ? 0 : dummyTopics.length
+  )
+
   const [loading, setLoading] = useState(() => hasToken())
 
   const refresh = useCallback(async () => {
     if (!hasToken()) {
       setAllResources(dummyResources)
       setTags(DEFAULT_TAGS)
+      setTopicCount(dummyTopics.length)
       setLoading(false)
       return
     }
@@ -45,6 +52,7 @@ export function ResourceProvider({ children }) {
 
       setAllResources(data.resources)
       setTags(data.tags)
+      setTopicCount(data.topics.length)
     } catch (err) {
       console.error('ResourceContext refresh failed:', err)
     } finally {
@@ -58,11 +66,12 @@ export function ResourceProvider({ children }) {
     let active = true
 
     fetchResourceData()
-      .then(({ resources, tags: fetchedTags }) => {
+      .then(({ resources, tags: fetchedTags, topics }) => {
         if (!active) return
 
         setAllResources(resources)
         setTags(fetchedTags)
+        setTopicCount(topics.length)
       })
       .catch((err) => {
         if (active) {
@@ -81,10 +90,11 @@ export function ResourceProvider({ children }) {
   }, [])
 
   const sevenDaysAgo = new Date()
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
+  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
 
   const counts = {
     all: allResources.length,
+    topics: topicCount,
     digest: allResources.filter(
       (resource) => new Date(resource.createdAt) >= sevenDaysAgo
     ).length,

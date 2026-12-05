@@ -65,6 +65,7 @@ export default function ResourceDetailModal({
   onDelete,
   onUpdated,
   onEntityClick,
+  onTopicClick,
   onSelectResource,
 }) {
   const [retrying, setRetrying] = useState(false)
@@ -282,6 +283,21 @@ export default function ResourceDetailModal({
                 <i className="ti ti-git-branch text-[11px]" />
                 {chunkCount} {chunkCount === 1 ? 'chunk' : 'chunks'} indexed
               </span>
+            )}
+
+            {resource.primaryTopic && onTopicClick && (
+              <button
+                type="button"
+                onClick={() => {
+                  onTopicClick(resource.primaryTopic)
+                  onClose()
+                }}
+                className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[#13221c] border border-[#1D9E75]/40 text-[#5DCAA5] hover:border-[#5DCAA5] hover:text-white transition-colors"
+                title={`Open "${resource.primaryTopic}" Living Concept Note`}
+              >
+                <i className="ti ti-sitemap text-[11px]" />
+                {resource.primaryTopic}
+              </button>
             )}
           </div>
 

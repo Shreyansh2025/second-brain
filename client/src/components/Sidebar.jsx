@@ -1,5 +1,6 @@
 const navItems = [
   { icon: 'ti-layout-dashboard', label: 'All resources', key: 'all' },
+  { icon: 'ti-sitemap', label: 'Topic Tree', key: 'topics' },
   { icon: 'ti-link', label: 'Links', key: 'links' },
   { icon: 'ti-brand-youtube', label: 'YouTube', key: 'youtube' },
   { icon: 'ti-brand-instagram', label: 'Reels', key: 'reels' },
@@ -28,28 +29,33 @@ export default function Sidebar({ active, onNavigate, counts = {}, tags = [], on
         {/* Nav items */}
         <div className="px-2 pt-3 pb-1">
           <p className="text-[10px] text-[#444] uppercase tracking-widest px-2 mb-1">Library</p>
-          {navItems.map((item) => (
-            <button
-              key={item.key}
-              onClick={() => onNavigate(item.key)}
-              className={`w-full flex items-center gap-2 px-3 py-1.75 rounded-md mb-px text-left transition-colors
-                ${active === item.key
-                  ? 'bg-[#1e1e2e] text-[#c0bef0]'
-                  : 'text-[#555] hover:bg-[#1a1a1a] hover:text-[#888]'
-                }`}
-            >
-              <i className={`ti ${item.icon} text-sm ${active === item.key ? 'text-[#7F77DD]' : 'text-[#555]'}`} />
-              <span className="text-xs">{item.label}</span>
-              <span className={`ml-auto text-[10px] px-1.5 py-0.5 rounded-full
-                ${active === item.key
-                  ? 'bg-[#2a2a3e] text-[#9990e0]'
-                  : 'bg-[#1a1a1a] text-[#444]'
-                }`}
+          {navItems.map((item) => {
+            const isItemActive =
+              active === item.key ||
+              (item.key === 'topics' && typeof active === 'string' && active.startsWith('topic:'))
+            return (
+              <button
+                key={item.key}
+                onClick={() => onNavigate(item.key)}
+                className={`w-full flex items-center gap-2 px-3 py-1.75 rounded-md mb-px text-left transition-colors
+                  ${isItemActive
+                    ? 'bg-[#1e1e2e] text-[#c0bef0]'
+                    : 'text-[#555] hover:bg-[#1a1a1a] hover:text-[#888]'
+                  }`}
               >
-                {counts[item.key] || 0}
-              </span>
-            </button>
-          ))}
+                <i className={`ti ${item.icon} text-sm ${isItemActive ? 'text-[#7F77DD]' : 'text-[#555]'}`} />
+                <span className="text-xs">{item.label}</span>
+                <span className={`ml-auto text-[10px] px-1.5 py-0.5 rounded-full tabular-nums
+                  ${isItemActive
+                    ? 'bg-[#2a2a3e] text-[#9990e0]'
+                    : 'bg-[#1a1a1a] text-[#444]'
+                  }`}
+                >
+                  {counts[item.key] || 0}
+                </span>
+              </button>
+            )
+          })}
         </div>
 
         <div className="h-px bg-[#1e1e1e] mx-3 my-2" />

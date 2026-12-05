@@ -5,7 +5,7 @@ import ResourceDetailModal from '../components/ResourceDetailModal'
 import { useSocket } from '../hooks/useSocket'
 import { useResources } from '../hooks/useResources'
 
-export default function Digest({ onEntityClick }) {
+export default function Digest({ onEntityClick, onTopicClick }) {
   const { refresh } = useResources()
   const [digest, setDigest] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -209,6 +209,7 @@ export default function Digest({ onEntityClick }) {
                 }}
                 onSelect={handleSelectResource}
                 onEntityClick={onEntityClick}
+                onTopicClick={onTopicClick}
               />
             ))}
           </div>
@@ -227,6 +228,7 @@ export default function Digest({ onEntityClick }) {
             refresh()
           }}
           onEntityClick={onEntityClick}
+          onTopicClick={onTopicClick}
           onSelectResource={handleSelectResource}
         />
       )}
