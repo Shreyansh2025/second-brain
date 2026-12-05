@@ -6,6 +6,7 @@ import { Server } from 'socket.io'
 import connectDB from './config/db.js'
 import errorhandler from './middleware/errorHandler.js'
 import resourceRoutes from './routes/resourceRoutes.js'
+import topicRoutes from './routes/topicRoutes.js'
 import authRoutes from './routes/authRoutes.js'
 import { setupBot } from './bot/telegramBot.js'
 import { setIO } from './utils/socket.js'
@@ -27,6 +28,7 @@ app.use(express.json())
 app.use(express.urlencoded({ extended: true }))
 app.use('/api/auth', authRoutes)
 app.use('/api/resources', resourceRoutes)
+app.use('/api/topics', topicRoutes)
 
 app.get('/', (req, res) => {
   res.json({ message: 'Second Brain API is running' })

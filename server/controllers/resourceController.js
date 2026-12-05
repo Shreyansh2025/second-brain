@@ -18,6 +18,7 @@ import {
   maybeTriggerBackgroundBackfill,
   searchUserResourcesHybrid,
 } from '../services/semanticIndexer.js'
+import { removeResourceFromTopics } from '../services/conceptSynthesizer.js'
 import { emitToUser } from '../utils/socket.js'
 
 let groqClient = null
@@ -278,6 +279,7 @@ export const deleteResource = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Resource not found' })
     }
     emitToUser(resource.userId, 'resource:deleted', { id: req.params.id })
+    await removeResourceFromTopics(resource._id, req.user._id).catch(() => {})
     res.status(200).json({ success: true, message: 'Resource deleted' })
   } catch (error) {
     const status = error.name === 'CastError' ? 400 : 500

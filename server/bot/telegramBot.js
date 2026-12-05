@@ -2,10 +2,12 @@ import crypto from 'crypto'
 import { Telegraf } from 'telegraf'
 import Groq from 'groq-sdk'
 import Resource from '../models/Resource.js'
+import TopicNote from '../models/TopicNote.js'
 import User from '../models/User.js'
 import { analyzeScreenshot } from '../services/screenshotProcessor.js'
 import { enqueueContentIngestion, shouldIngestResource } from '../services/contentIngestor.js'
 import { enqueueSemanticIndexing, searchUserResourcesHybrid } from '../services/semanticIndexer.js'
+import { maybeTriggerTopicBackfill } from '../services/conceptSynthesizer.js'
 import { emitToUser } from '../utils/socket.js'
 import { fetchSafePageTitle } from '../utils/urlSafety.js'
 import {
@@ -270,7 +272,7 @@ export const setupBot = () => {
       const user = await getUser(ctx.from.id)
       if (user) {
         await ctx.reply(
-          `Welcome back ${user.name}! 🧠\n\nSend me anything to save it:\n\n🔗 URL → link\n▶️ YouTube URL → video\n📸 Screenshot → OCR pipeline\n📝 Text → note\n\n/list — recent saves\n/digest — this week\n/search [query] — search\n/disconnect — unlink Telegram`
+          `Welcome back ${user.name}! 🧠\n\nSend me anything to save it:\n\n🔗 URL → link\n▶️ YouTube URL → video\n📸 Screenshot → OCR pipeline\n📝 Text → note\n\n/list — recent saves\n/topics — synthesized knowledge topics\n/digest — this week\n/search [query] — hybrid search\n/disconnect — unlink Telegram`
         )
       } else {
         await ctx.reply(
@@ -390,6 +392,72 @@ export const setupBot = () => {
     } catch (err) {
       console.error('Bot /digest error:', err)
       await ctx.reply('❌ Failed to load weekly digest.')
+    }
+  })
+
+  bot.command('topics', async (ctx) => {
+    try {
+      const user = await getUser(ctx.from.id)
+      if (!user) return await ctx.reply('Connect first: generate a code in Settings and send /connect YOUR_CODE')
+
+      maybeTriggerTopicBackfill(user._id)
+
+      const queryArg = ctx.message.text
+        .replace(/^\/topics(?:@\S+)?\s*/i, '')
+        .trim()
+        .toLowerCase()
+
+      const topics = await TopicNote.find({ userId: user._id })
+        .sort({ resourceCount: -1, updatedAt: -1 })
+        .limit(12)
+
+      if (topics.length === 0) {
+        return await ctx.reply(
+          '🗂️ No synthesized topics yet — save a few resources or open Topic Tree in the web app to build your knowledge clusters.'
+        )
+      }
+
+      if (queryArg) {
+        const matched = topics.find(
+          (t) =>
+            t.title.toLowerCase().includes(queryArg) ||
+            t.slug.includes(queryArg) ||
+            (t.parentTopic || '').toLowerCase().includes(queryArg)
+        )
+        if (!matched) {
+          return await ctx.reply(`No topic matching "${queryArg}". Send /topics to list all clusters.`)
+        }
+
+        const sectionLines = (matched.sections || [])
+          .slice(0, 3)
+          .map((s, idx) => `${idx + 1}. ${s.heading}\n${s.body}`)
+          .join('\n\n')
+
+        const detailMsg = [
+          `🧭 ${matched.title} (${matched.resourceCount} ${matched.resourceCount === 1 ? 'source' : 'sources'})`,
+          `📂 ${matched.parentTopic || 'General Knowledge'}`,
+          matched.overview ? `\n${matched.overview}` : '',
+          sectionLines ? `\n${sectionLines}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+          .slice(0, MAX_TELEGRAM_MESSAGE_LENGTH)
+
+        return await ctx.reply(detailMsg)
+      }
+
+      const lines = topics.slice(0, 8).map((t, i) => {
+        const overviewSnippet = t.overview
+          ? `\n   ${t.overview.slice(0, 110)}${t.overview.length > 110 ? '…' : ''}`
+          : ''
+        return `${i + 1}. 🧭 ${t.title} · ${t.resourceCount} ${t.resourceCount === 1 ? 'source' : 'sources'} [${t.parentTopic || 'General'}]${overviewSnippet}`
+      })
+
+      const message = `🗂️ Knowledge Clusters (${topics.length}):\n\n${lines.join('\n\n')}\n\nTip: send /topics <name> to read a Living Concept Note.`
+      await ctx.reply(message.slice(0, MAX_TELEGRAM_MESSAGE_LENGTH))
+    } catch (err) {
+      console.error('Bot /topics error:', err)
+      await ctx.reply('❌ Failed to load topics.')
     }
   })
 
