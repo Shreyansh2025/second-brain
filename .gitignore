@@ -34,5 +34,8 @@ stitch/
 prototypes/
 *.stitch
 stitch_*.zip
+stitch_*.png
+stitch_*.jpg
+stitch_*.webp
 tmp/
 *.tmp

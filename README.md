@@ -23,7 +23,7 @@
 
 ## What is Second Brain?
 
-Second Brain is a full-stack personal knowledge vault that turns scattered YouTube videos, articles, screenshots, and notes into a structured, semantically connected library. Save content from the web dashboard or directly from Telegram — Second Brain automatically tags it, matches YouTube videos from screenshots, runs a non-blocking background AI pipeline to extract transcripts/articles, generate a **3-bullet TL;DR summary**, and surface **key entities**, and indexes clean overlapping **vector embeddings** for **hybrid semantic + keyword search** and **Connected Ideas**.
+Second Brain is a full-stack personal knowledge vault that turns scattered YouTube videos, articles, screenshots, and notes into a structured, semantically connected knowledge graph. Save content from the web dashboard or directly from Telegram — Second Brain automatically tags it, matches YouTube videos from screenshots, extracts transcripts/articles for a **3-bullet TL;DR summary** and **key entities**, indexes **vector embeddings** for **hybrid semantic + keyword search** and **Connected Ideas**, and organizes your library into a **Topic Tree** of auto-updated **Living Concept Notes**.
 
 **Live:** https://second-brain-ten-phi.vercel.app
 
@@ -51,9 +51,15 @@ Second Brain is a full-stack personal knowledge vault that turns scattered YouTu
 - 🧭 **Hybrid search (Web + Telegram `/search`)** — fuses chunk/document cosine similarity (or optional MongoDB Atlas `$vectorSearch`) with keyword, entity, and tag relevance
 - 🔗 **Connected Ideas** — computes top semantically related resources with match percentages inside `ResourceDetailModal` and supports one-click navigation across connected notes, links, and videos
 
+### Phase 3: Topic Tree, Knowledge Graph & Living Concept Notes
+- 🌳 **Auto-organized Topic Tree (`conceptSynthesizer.js`)** — clusters resources into canonical parent domains and topics using morphological stem matching, key entities, tags, and semantic centroid similarity (preventing fragmented duplicates like `"AI Agent"` vs `"AI Agents"`)
+- 🧪 **Evaluator-Optimizer Living Concept Notes** — evaluates whether newly saved resources introduce novel insights and refines multi-source thematic notes while preserving interactive `[1]`, `[2]` source citations
+- 🕸️ **Interactive Knowledge Graph & Citation Reader (`Topics.jsx`)** — browse collapsible domain clusters or cross-topic bridges, click inline `[1]` source pills to inspect the exact video/article/note in `ResourceDetailModal`, or trigger on-demand re-synthesis
+- 📲 **Telegram `/topics` support** — list top synthesized knowledge clusters or read a Living Concept Note directly in Telegram chat (`/topics <name>`)
+
 ### Telegram Bot & OCR Pipelines
 - 🤖 **Telegram Bot (Telegraf)** — link your account securely with a one-time hashed link code from **Settings** (`/connect YOUR_CODE`)
-  - Commands: `/start`, `/connect`, `/disconnect`, `/list`, `/digest`, `/search <query>`
+  - Commands: `/start`, `/connect`, `/disconnect`, `/list`, `/topics`, `/digest`, `/search <query>`
   - Send any YouTube URL, article link, note, or screenshot directly in chat
   - Confirmation messages update **in place** once the background AI summary finishes (zero chat spam)
 - 📸 **Screenshot OCR → YouTube matching** — Tesseract.js extracts text from YouTube screenshots, Groq extracts structured title/channel/views/age cues, and YouTube Data API v3 ranks top candidates with deduplication
@@ -170,7 +176,7 @@ second-brain/
 ├── client/                         # React 19 + Vite 8 + Tailwind v4 frontend
 │   └── src/
 │       ├── components/             # Layout, Sidebar, ResourceCard, ResourceDetailModal, AddResourceModal, AuthModal
-│       ├── pages/                  # Dashboard, Digest, Settings
+│       ├── pages/                  # Dashboard, Topics (Topic Tree & Living Notes), Digest, Settings
 │       ├── context/                # AuthContext, ResourceContext
 │       ├── hooks/                  # useAuth, useResources, useSocket
 │       └── services/               # Axios API client (resourceService.js)
@@ -178,12 +184,12 @@ second-brain/
 └── server/                         # Node.js (ESM) + Express 4 backend
     ├── bot/                        # Telegraf Telegram bot (telegramBot.js)
     ├── config/                     # MongoDB & Cloudinary configuration
-    ├── controllers/                # authController, resourceController
+    ├── controllers/                # authController, resourceController, topicController
     ├── middleware/                 # JWT auth & error handler
-    ├── models/                     # Resource (Phase 1 synthesis + Phase 2 semantic vectors) & User schemas
-    ├── routes/                     # authRoutes, resourceRoutes
-    ├── services/                   # contentIngestor.js, semanticIndexer.js, screenshotProcessor.js
-    ├── tests/                      # Node built-in unit tests (contentIngestor.test.js, semanticIndexer.test.js)
+    ├── models/                     # Resource, TopicNote & User schemas
+    ├── routes/                     # authRoutes, resourceRoutes, topicRoutes
+    ├── services/                   # contentIngestor.js, semanticIndexer.js, conceptSynthesizer.js, screenshotProcessor.js
+    ├── tests/                      # Node built-in unit tests (contentIngestor, semanticIndexer, conceptSynthesizer)
     └── utils/                      # groq, urlSafety, youtube, youtubeTranscript, decodeHtml, socket, tesseractWorker
 ```
 
@@ -221,6 +227,14 @@ POST   /api/resources/process-reel       Instagram reel caption parser
 POST   /api/resources/save-reel-videos   Bulk save deduplicated videos & enqueue AI ingestion
 POST   /api/resources/youtube-details    Fetch YouTube metadata by URL
 POST   /api/resources/auto-tag           AI tag suggestions
+```
+
+### Topics & Living Concept Notes (`/api/topics`, JWT protected)
+```text
+GET    /api/topics                       List synthesized topics, domain tree groups & graph edges
+GET    /api/topics/:id                   Get single TopicNote (by ID or slug) with hydrated cited sources
+POST   /api/topics/:id/synthesize        Trigger on-demand Evaluator-Optimizer re-synthesis (202 Accepted)
+POST   /api/topics/rebuild               Cluster ungrouped resources or rebuild Topic Tree (202 Accepted)
 ```
 
 ---

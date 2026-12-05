@@ -22,9 +22,10 @@ npm run preview  # Preview production build locally
 
 ## Key UI Modules
 
-- `src/components/Layout.jsx` & `Sidebar.jsx` — Responsive dark layout, navigation, hybrid search bar, and keyboard shortcuts (`N`, `Ctrl+K`, `Esc`)
-- `src/components/ResourceCard.jsx` — Resource cards with real-time AI ingestion & semantic indexing badges, semantic/hybrid match pills, 3-bullet TL;DR previews, clickable key entity chips, Connected Ideas count, and inline retry actions
-- `src/components/ResourceDetailModal.jsx` — Detailed view with real media preview, full 3-bullet AI summary, semantic chunk index status & re-index trigger, interactive entity chips, note editor, collapsible transcript/article reader, and Connected Ideas cards with similarity percentage and one-click navigation
+- `src/components/Layout.jsx` & `Sidebar.jsx` — Responsive dark layout, navigation (including **Topic Tree**), hybrid search bar, and keyboard shortcuts (`N`, `Ctrl+K`, `Esc`)
+- `src/pages/Topics.jsx` — Collapsible **Topic Tree**, **Knowledge Graph** bridge explorer, and **Living Concept Note** reader with interactive `[1]`/`[2]` source citation chips, real media thumbnails, live Socket.IO `topic:updated` sync, and on-demand synthesis triggers
+- `src/components/ResourceCard.jsx` — Resource cards with real-time AI ingestion & semantic indexing badges, semantic/hybrid match pills, 3-bullet TL;DR previews, clickable primary topic & key entity chips, Connected Ideas count, and inline retry actions
+- `src/components/ResourceDetailModal.jsx` — Detailed view with real media preview, full 3-bullet AI summary, semantic chunk index status & re-index trigger, clickable topic & entity chips, note editor, collapsible transcript/article reader, and Connected Ideas cards
 - `src/pages/Dashboard.jsx` & `src/pages/Digest.jsx` — Live Socket.IO library and weekly digest views with hybrid search mode indicators, semantic index sync controls, and cross-resource modal navigation
 - `src/components/AddResourceModal.jsx` — Manual, Screenshot OCR, and Instagram Reel resource capture tabs
-- `src/hooks/useSocket.js` — JWT-authenticated Socket.IO listener syncing live `resource:added`, `resource:updated`, and `resource:deleted` events
+- `src/hooks/useSocket.js` — JWT-authenticated Socket.IO listener syncing live `resource:added`, `resource:updated`, `resource:deleted`, `topic:updated`, and `topic:deleted` events
