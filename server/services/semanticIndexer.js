@@ -715,6 +715,7 @@ export const computeLexicalResourceScore = (rawQuery = '', resource = {}) => {
   const transcript = String(resource.transcript || '').toLowerCase()
   const tags = normalizeStringArray(resource.tags).map((t) => t.toLowerCase())
   const entities = normalizeStringArray(resource.keyEntities).map((e) => e.toLowerCase())
+  const primaryTopic = String(resource.primaryTopic || '').toLowerCase()
   const summaryText = normalizeStringArray(resource.summary).join(' ').toLowerCase()
 
   let score = 0
@@ -725,6 +726,11 @@ export const computeLexicalResourceScore = (rawQuery = '', resource = {}) => {
     hasExactHit = true
   } else if (title.includes(query)) {
     score = Math.max(score, 0.82)
+    hasExactHit = true
+  }
+
+  if (primaryTopic && (primaryTopic === query || primaryTopic.includes(query))) {
+    score = Math.max(score, primaryTopic === query ? 0.86 : 0.75)
     hasExactHit = true
   }
 
@@ -1040,11 +1046,25 @@ export const computeRelatedResources = (
   return matches.slice(0, Math.max(1, limit))
 }
 
+const defaultEnqueueConceptSynthesis = (id) => {
+  import('./conceptSynthesizer.js')
+    .then((mod) => mod.enqueueConceptSynthesisForResource(id))
+    .catch((err) => {
+      console.error(`Concept synthesis trigger error for ${id}:`, err.message)
+    })
+}
+
 export const indexResource = async (resourceId, options = {}) => {
   const { deps = {}, onComplete } = options
   const ResourceModel = deps.Resource || Resource
   const emit = deps.emitToUser || emitToUser
   const embedTextsImpl = deps.embedTexts || embedTexts
+  const enqueueConcept =
+    deps.enqueueConceptSynthesis !== undefined
+      ? deps.enqueueConceptSynthesis
+      : deps.Resource
+        ? null
+        : defaultEnqueueConceptSynthesis
 
   if (!resourceId) return null
 
@@ -1172,6 +1192,7 @@ export const indexResource = async (resourceId, options = {}) => {
     }
 
     emit(updated.userId, 'resource:updated', updated)
+    enqueueConcept?.(resourceId)
     await Promise.resolve(onComplete?.(updated, null)).catch(() => {})
     return updated
   } catch (error) {
@@ -1184,6 +1205,7 @@ export const indexResource = async (resourceId, options = {}) => {
       )
       if (failed) {
         emit(failed.userId, 'resource:updated', failed)
+        enqueueConcept?.(resourceId)
       }
       await Promise.resolve(onComplete?.(failed, error)).catch(() => {})
       return failed

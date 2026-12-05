@@ -153,6 +153,22 @@ const resourceSchema = new mongoose.Schema(
             type: [relatedResourceSchema],
             default: [],
         },
+
+        // Topic Tree & Living Concept Notes (Phase 3)
+        topicIds: {
+            type: [
+                {
+                    type: mongoose.Schema.Types.ObjectId,
+                    ref: "TopicNote",
+                },
+            ],
+            default: [],
+        },
+        primaryTopic: {
+            type: String,
+            default: '',
+            trim: true,
+        },
     },
     { timestamps: true }
 )
