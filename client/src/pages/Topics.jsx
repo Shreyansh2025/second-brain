@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import {
   deleteResource,
   getTopicById,
@@ -85,6 +85,494 @@ const buildLocalGraphEdges = (topics = []) => {
   return edges.sort((x, y) => y.weight - x.weight).slice(0, 20)
 }
 
+const GRAPH_WIDTH = 380
+const GRAPH_HEIGHT = 320
+
+const truncateGraphLabel = (label = '', maxLen = 17) => {
+  const clean = String(label || '').trim()
+  if (clean.length <= maxLen) return clean
+  return `${clean.slice(0, maxLen - 1)}…`
+}
+
+const computeGraphLayout = (topics = [], edges = [], domainColorMap = new Map()) => {
+  const count = topics.length
+  if (count === 0) return { nodes: [], domainLinks: [] }
+
+  // Order topics by domain so related clusters initialize near each other
+  const ordered = [...topics].sort((a, b) => {
+    const domA = a.parentTopic || 'General Knowledge'
+    const domB = b.parentTopic || 'General Knowledge'
+    return (
+      domA.localeCompare(domB) ||
+      (b.resourceCount || 0) - (a.resourceCount || 0) ||
+      (a.title || '').localeCompare(b.title || '')
+    )
+  })
+
+  const cx = GRAPH_WIDTH / 2
+  const cy = GRAPH_HEIGHT / 2 - 8
+  const padX = 52
+  const padTop = 36
+  const padBottom = 46
+
+  const nodes = ordered.map((topic, idx) => {
+    const resCount = Number(topic.resourceCount) || 1
+    const r = Math.min(20, Math.max(11, 10 + Math.sqrt(resCount) * 3))
+    const domain = topic.parentTopic || 'General Knowledge'
+    const color =
+      domainColorMap.get(domain) ||
+      DOMAIN_DOT_COLORS[idx % DOMAIN_DOT_COLORS.length]
+
+    let x = cx
+    let y = cy
+    if (count === 2) {
+      x = idx === 0 ? GRAPH_WIDTH * 0.3 : GRAPH_WIDTH * 0.7
+    } else if (count >= 3) {
+      const angle = (idx / count) * Math.PI * 2 - Math.PI / 2
+      const ringScale = count > 8 && idx % 2 === 1 ? 0.64 : 1
+      const rx = GRAPH_WIDTH * 0.34 * ringScale
+      const ry = GRAPH_HEIGHT * 0.32 * ringScale
+      x = cx + Math.cos(angle) * rx
+      y = cy + Math.sin(angle) * ry
+    }
+
+    return {
+      id: String(topic._id),
+      topic,
+      domain,
+      color,
+      r,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+    }
+  })
+
+  if (count >= 3) {
+    const nodeById = new Map(nodes.map((n) => [n.id, n]))
+    const iterations = 60
+
+    for (let step = 0; step < iterations; step += 1) {
+      const cooling = 1 - step / iterations
+
+      // Pairwise repulsion with collision clearance for labels
+      for (let i = 0; i < nodes.length; i += 1) {
+        for (let j = i + 1; j < nodes.length; j += 1) {
+          const a = nodes[i]
+          const b = nodes[j]
+          let dx = b.x - a.x
+          let dy = b.y - a.y
+          let dist = Math.hypot(dx, dy)
+          if (dist < 0.1) {
+            dx = 1
+            dy = 0.5
+            dist = Math.hypot(dx, dy)
+          }
+
+          const minDist = a.r + b.r + 36
+          const repulse = dist < minDist ? (minDist - dist) * 0.35 : 950 / (dist * dist)
+          const fx = (dx / dist) * repulse
+          const fy = (dy / dist) * repulse
+
+          a.vx -= fx
+          a.vy -= fy
+          b.vx += fx
+          b.vy += fy
+        }
+      }
+
+      // Spring attraction along cross-topic bridge edges
+      for (const edge of edges) {
+        const a = nodeById.get(edge.fromTopicId)
+        const b = nodeById.get(edge.toTopicId)
+        if (!a || !b) continue
+        const dx = b.x - a.x
+        const dy = b.y - a.y
+        const dist = Math.hypot(dx, dy) || 1
+        const target = Math.max(76, 118 - Math.min(28, (edge.weight || 2) * 3))
+        const spring = (dist - target) * 0.045
+        const fx = (dx / dist) * spring
+        const fy = (dy / dist) * spring
+        a.vx += fx
+        a.vy += fy
+        b.vx -= fx
+        b.vy -= fy
+      }
+
+      // Gentle pull toward canvas center so clusters stay framed
+      for (const n of nodes) {
+        n.vx += (cx - n.x) * 0.018
+        n.vy += (cy - n.y) * 0.018
+      }
+
+      // Integrate velocity with damping & boundary clamping
+      for (const n of nodes) {
+        n.x += n.vx * (0.45 + 0.35 * cooling)
+        n.y += n.vy * (0.45 + 0.35 * cooling)
+        n.vx *= 0.55
+        n.vy *= 0.55
+        n.x = Math.max(padX, Math.min(GRAPH_WIDTH - padX, n.x))
+        n.y = Math.max(padTop, Math.min(GRAPH_HEIGHT - padBottom, n.y))
+      }
+    }
+  }
+
+  // Subtle dashed grouping chains for topics sharing the same parent domain (when not already bridged)
+  const bridgeKeys = new Set(
+    edges.map((e) =>
+      e.fromTopicId < e.toTopicId
+        ? `${e.fromTopicId}::${e.toTopicId}`
+        : `${e.toTopicId}::${e.fromTopicId}`
+    )
+  )
+  const domainLinks = []
+  const byDomain = new Map()
+  for (const n of nodes) {
+    if (!byDomain.has(n.domain)) byDomain.set(n.domain, [])
+    byDomain.get(n.domain).push(n)
+  }
+  for (const groupNodes of byDomain.values()) {
+    for (let i = 0; i < groupNodes.length - 1; i += 1) {
+      const a = groupNodes[i]
+      const b = groupNodes[i + 1]
+      const key = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`
+      if (!bridgeKeys.has(key)) {
+        domainLinks.push({ id: `dom-${key}`, from: a, to: b, color: a.color })
+      }
+    }
+  }
+
+  return { nodes, domainLinks }
+}
+
+function TopicGraphCanvas({
+  topics,
+  edges,
+  domainColorMap,
+  activeTopicId,
+  onSelectTopic,
+  onSelectTopicId,
+}) {
+  const [hoveredNodeId, setHoveredNodeId] = useState(null)
+  const [hoveredEdgeKey, setHoveredEdgeKey] = useState(null)
+
+  const { nodes, domainLinks } = useMemo(
+    () => computeGraphLayout(topics, edges, domainColorMap),
+    [topics, edges, domainColorMap]
+  )
+
+  const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
+
+  const connectedToHovered = useMemo(() => {
+    if (!hoveredNodeId) return null
+    const set = new Set([hoveredNodeId])
+    for (const edge of edges) {
+      if (edge.fromTopicId === hoveredNodeId) set.add(edge.toTopicId)
+      if (edge.toTopicId === hoveredNodeId) set.add(edge.fromTopicId)
+    }
+    return set
+  }, [edges, hoveredNodeId])
+
+  const hoveredNode = hoveredNodeId ? nodeById.get(hoveredNodeId) : null
+  const activeNode = activeTopicId ? nodeById.get(activeTopicId) : null
+  const hoveredEdge = hoveredEdgeKey
+    ? edges.find((e) => `${e.fromTopicId}-${e.toTopicId}` === hoveredEdgeKey)
+    : null
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl bg-[#111117] border border-[#232332] overflow-hidden">
+        {/* Canvas header */}
+        <div className="px-3 py-2 border-b border-[#1d1d29] flex items-center justify-between gap-2 bg-[#14141c]">
+          <span className="text-[10px] uppercase tracking-widest text-[#787887]">
+            Interactive Topic Graph
+          </span>
+          <span className="text-[10px] font-mono text-[#8E8E9E] tabular-nums">
+            {nodes.length} {nodes.length === 1 ? 'node' : 'nodes'} · {edges.length}{' '}
+            {edges.length === 1 ? 'bridge' : 'bridges'}
+          </span>
+        </div>
+
+        {/* SVG Node-and-Edge Canvas */}
+        <svg
+          viewBox={`0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}`}
+          className="w-full h-[300px] sm:h-[320px] select-none block"
+          role="img"
+          aria-label="Interactive knowledge graph of topic nodes and cross-topic bridges"
+        >
+          <defs>
+            <pattern
+              id="topic-graph-dots"
+              width="20"
+              height="20"
+              patternUnits="userSpaceOnUse"
+            >
+              <circle cx="2" cy="2" r="0.8" fill="#232334" />
+            </pattern>
+            <filter id="topic-node-glow" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="3" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+
+          <rect width={GRAPH_WIDTH} height={GRAPH_HEIGHT} fill="url(#topic-graph-dots)" />
+
+          {/* Subtle same-domain dashed links */}
+          <g aria-hidden="true">
+            {domainLinks.map((link) => (
+              <line
+                key={link.id}
+                x1={link.from.x}
+                y1={link.from.y}
+                x2={link.to.x}
+                y2={link.to.y}
+                stroke={link.color}
+                strokeOpacity={hoveredNodeId ? 0.08 : 0.18}
+                strokeWidth="1"
+                strokeDasharray="2 4"
+              />
+            ))}
+          </g>
+
+          {/* Cross-topic bridge edges */}
+          <g>
+            {edges.map((edge) => {
+              const from = nodeById.get(edge.fromTopicId)
+              const to = nodeById.get(edge.toTopicId)
+              if (!from || !to) return null
+
+              const edgeKey = `${edge.fromTopicId}-${edge.toTopicId}`
+              const isEdgeHovered = hoveredEdgeKey === edgeKey
+              const isConnectedToActive =
+                edge.fromTopicId === activeTopicId || edge.toTopicId === activeTopicId
+              const isConnectedToHovered =
+                hoveredNodeId &&
+                (edge.fromTopicId === hoveredNodeId || edge.toTopicId === hoveredNodeId)
+              const isDimmed = Boolean(hoveredNodeId && !isConnectedToHovered)
+              const isHighlighted = isEdgeHovered || isConnectedToHovered || isConnectedToActive
+              const strokeWidth = Math.min(3.5, 1.3 + (edge.weight || 2) * 0.22)
+
+              return (
+                <g
+                  key={edgeKey}
+                  className="cursor-pointer"
+                  onMouseEnter={() => setHoveredEdgeKey(edgeKey)}
+                  onMouseLeave={() => setHoveredEdgeKey(null)}
+                  onClick={() => {
+                    const targetId =
+                      edge.fromTopicId === activeTopicId
+                        ? edge.toTopicId
+                        : edge.fromTopicId
+                    onSelectTopicId(targetId)
+                  }}
+                >
+                  <title>
+                    {`${edge.fromTitle} ↔ ${edge.toTitle} (${
+                      edge.sharedResources > 0
+                        ? `${edge.sharedResources} shared ${edge.sharedResources === 1 ? 'source' : 'sources'}`
+                        : `${edge.sharedEntities} shared ${edge.sharedEntities === 1 ? 'entity' : 'entities'}`
+                    })`}
+                  </title>
+                  {/* Generous invisible hit area for effortless hover/click */}
+                  <line
+                    x1={from.x}
+                    y1={from.y}
+                    x2={to.x}
+                    y2={to.y}
+                    stroke="transparent"
+                    strokeWidth="12"
+                  />
+                  <line
+                    x1={from.x}
+                    y1={from.y}
+                    x2={to.x}
+                    y2={to.y}
+                    stroke={isHighlighted ? '#9d93ff' : '#4a4572'}
+                    strokeOpacity={isDimmed ? 0.16 : isHighlighted ? 0.92 : 0.55}
+                    strokeWidth={isEdgeHovered ? strokeWidth + 0.8 : strokeWidth}
+                    strokeLinecap="round"
+                    className="transition-all duration-150"
+                  />
+                </g>
+              )
+            })}
+          </g>
+
+          {/* Interactive Topic Nodes */}
+          <g>
+            {nodes.map((node) => {
+              const isSelected = node.id === activeTopicId
+              const isHovered = node.id === hoveredNodeId
+              const isDimmed = Boolean(
+                connectedToHovered && !connectedToHovered.has(node.id)
+              )
+              const sourceCount = node.topic.resourceCount || 0
+
+              return (
+                <g
+                  key={node.id}
+                  transform={`translate(${node.x}, ${node.y})`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${node.topic.title}, ${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}`}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectTopic(node.topic)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onSelectTopic(node.topic)
+                    }
+                  }}
+                  onMouseEnter={() => setHoveredNodeId(node.id)}
+                  onMouseLeave={() => setHoveredNodeId(null)}
+                  onFocus={() => setHoveredNodeId(node.id)}
+                  onBlur={() => setHoveredNodeId(null)}
+                  style={{ opacity: isDimmed ? 0.3 : 1 }}
+                  className="cursor-pointer outline-none transition-opacity duration-150"
+                >
+                  <title>
+                    {`${node.topic.title} • ${node.domain} (${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'})`}
+                  </title>
+
+                  {/* Selected / hovered outer halo */}
+                  {(isSelected || isHovered) && (
+                    <circle
+                      r={node.r + (isSelected ? 6 : 4)}
+                      fill={node.color}
+                      fillOpacity={isSelected ? 0.18 : 0.12}
+                      stroke={node.color}
+                      strokeOpacity={isSelected ? 0.75 : 0.45}
+                      strokeWidth="1.2"
+                      filter={isSelected ? 'url(#topic-node-glow)' : undefined}
+                    />
+                  )}
+
+                  {/* Main topic circle */}
+                  <circle
+                    r={node.r}
+                    fill={isSelected ? '#241f3f' : isHovered ? '#1d1b30' : '#161621'}
+                    stroke={node.color}
+                    strokeWidth={isSelected ? 2.4 : isHovered ? 2 : 1.5}
+                  />
+
+                  {/* Source count centered inside circle */}
+                  <text
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={isSelected || isHovered ? '#ffffff' : '#d2d2e4'}
+                    fontSize="10"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    fontWeight={isSelected ? '600' : '500'}
+                    pointerEvents="none"
+                  >
+                    {sourceCount}
+                  </text>
+
+                  {/* Topic title label below node with dark stroke halo for crisp legibility */}
+                  <text
+                    y={node.r + 13}
+                    textAnchor="middle"
+                    fill={isSelected ? '#ffffff' : isHovered ? '#e8e6ff' : '#a8a8be'}
+                    fontSize={isSelected ? '10.5' : '9.5'}
+                    fontWeight={isSelected ? '600' : '500'}
+                    stroke="#111117"
+                    strokeWidth="3.5"
+                    paintOrder="stroke"
+                    pointerEvents="none"
+                  >
+                    {truncateGraphLabel(node.topic.title)}
+                  </text>
+                </g>
+              )
+            })}
+          </g>
+        </svg>
+
+        {/* Live Inspector Footer */}
+        <div className="px-3 py-2 border-t border-[#1d1d29] bg-[#14141c] flex items-center justify-between gap-2 min-h-[34px]">
+          {hoveredEdge ? (
+            <>
+              <span className="text-[11px] text-[#d8d5f5] truncate">
+                {hoveredEdge.fromTitle}{' '}
+                <span className="text-[#8e83f0]">↔</span> {hoveredEdge.toTitle}
+              </span>
+              <span className="text-[10px] font-mono text-[#a39ae8] shrink-0 tabular-nums">
+                {hoveredEdge.sharedResources > 0
+                  ? `${hoveredEdge.sharedResources} shared`
+                  : `${hoveredEdge.sharedEntities} entities`}
+              </span>
+            </>
+          ) : hoveredNode || activeNode ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: (hoveredNode || activeNode).color }}
+                />
+                <span className="text-[11px] text-[#e2e2ee] font-medium truncate">
+                  {(hoveredNode || activeNode).topic.title}
+                </span>
+              </span>
+              <span className="text-[10px] text-[#7c7c92] truncate shrink-0">
+                {(hoveredNode || activeNode).domain}
+              </span>
+            </>
+          ) : (
+            <span className="text-[11px] text-[#6d6d7e]">
+              Click any node to read its Living Concept Note
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Compact Cross-Topic Bridges quick-jump list */}
+      {edges.length > 0 ? (
+        <div className="rounded-lg bg-[#16161e] border border-[#22222e] p-3 space-y-2">
+          <p className="text-[10px] uppercase tracking-widest text-[#787887]">
+            Cross-Topic Bridges
+          </p>
+          <div className="space-y-1.5">
+            {edges.slice(0, 6).map((edge) => (
+              <button
+                key={`${edge.fromTopicId}-${edge.toTopicId}`}
+                type="button"
+                onClick={() => {
+                  const targetId =
+                    edge.fromTopicId === activeTopicId
+                      ? edge.toTopicId
+                      : edge.fromTopicId
+                  onSelectTopicId(targetId)
+                }}
+                onMouseEnter={() => setHoveredEdgeKey(`${edge.fromTopicId}-${edge.toTopicId}`)}
+                onMouseLeave={() => setHoveredEdgeKey(null)}
+                className="w-full text-left px-2.5 py-1.5 rounded-md bg-[#121218] border border-[#22222c] hover:border-[#6956E3]/50 flex items-center justify-between gap-2 transition-colors"
+              >
+                <span className="text-[11px] text-[#d4d4e0] truncate">
+                  {edge.fromTitle} <span className="text-[#6956E3]">↔</span>{' '}
+                  {edge.toTitle}
+                </span>
+                <span className="text-[10px] font-mono text-[#9d96e8] shrink-0 tabular-nums">
+                  {edge.sharedResources > 0
+                    ? `${edge.sharedResources} shared`
+                    : `${edge.sharedEntities} entities`}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <p className="text-[11px] text-[#666] px-1">
+          Cross-topic bridges connect automatically as topics share key entities or multi-domain sources.
+        </p>
+      )}
+    </div>
+  )
+}
+
 const shortenCitationLabel = (citation, resourceDoc) => {
   const creator =
     resourceDoc?.channel ||
@@ -163,22 +651,23 @@ export default function Topics({
       ? activeNav.slice('topic:'.length).trim().toLowerCase()
       : ''
 
-  const filteredTopics = searchQuery.trim()
-    ? topics.filter((t) => {
-        const q = searchQuery.trim().toLowerCase()
-        const corpus = [
-          t.title,
-          t.parentTopic,
-          t.overview,
-          ...(t.keyEntities || []),
-          ...((t.sections || []).map((s) => `${s.heading} ${s.body}`)),
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-        return corpus.includes(q)
-      })
-    : topics
+  const filteredTopics = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return topics
+    return topics.filter((t) => {
+      const corpus = [
+        t.title,
+        t.parentTopic,
+        t.overview,
+        ...(t.keyEntities || []),
+        ...((t.sections || []).map((s) => `${s.heading} ${s.body}`)),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return corpus.includes(q)
+    })
+  }, [topics, searchQuery])
 
   const navMatchedTopic = navRequestedRef
     ? topics.find(
@@ -324,8 +813,15 @@ export default function Topics({
     refresh()
   }
 
-  const domainGroups = groupTopicsByParent(filteredTopics)
-  const graphEdges = buildLocalGraphEdges(filteredTopics)
+  const domainGroups = useMemo(() => groupTopicsByParent(filteredTopics), [filteredTopics])
+  const domainColorMap = useMemo(() => {
+    const map = new Map()
+    domainGroups.forEach((group, idx) => {
+      map.set(group.parentTopic, DOMAIN_DOT_COLORS[idx % DOMAIN_DOT_COLORS.length])
+    })
+    return map
+  }, [domainGroups])
+  const graphEdges = useMemo(() => buildLocalGraphEdges(filteredTopics), [filteredTopics])
 
   const uniqueClusteredIds = new Set()
   for (const t of topics) {
@@ -610,79 +1106,15 @@ export default function Topics({
               })}
             </div>
           ) : (
-            /* Knowledge Graph Node & Edge Explorer */
-            <div className="space-y-3">
-              <div className="rounded-lg bg-[#16161e] border border-[#22222e] p-3 space-y-2.5">
-                <p className="text-[10px] uppercase tracking-widest text-[#787887]">
-                  Concept Nodes (sized by sources)
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {filteredTopics.map((topic, idx) => {
-                    const isSelected = String(topic._id) === activeTopicId
-                    const accent = DOMAIN_DOT_COLORS[idx % DOMAIN_DOT_COLORS.length]
-                    return (
-                      <button
-                        key={topic._id}
-                        type="button"
-                        onClick={() => handleSelectTopic(topic)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors border ${
-                          isSelected
-                            ? 'bg-[#1E1B2E] border-[#6956E3] text-white'
-                            : 'bg-[#1a1a24] border-[#282838] text-[#b8b8cc] hover:border-[#6956E3]/60'
-                        }`}
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: accent }}
-                        />
-                        <span>{topic.title}</span>
-                        <span className="text-[10px] font-mono text-[#888] tabular-nums">
-                          {topic.resourceCount || 0}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <div className="rounded-lg bg-[#16161e] border border-[#22222e] p-3 space-y-2">
-                <p className="text-[10px] uppercase tracking-widest text-[#787887]">
-                  Cross-Topic Bridges
-                </p>
-                {graphEdges.length > 0 ? (
-                  <div className="space-y-1.5">
-                    {graphEdges.map((edge) => (
-                      <button
-                        key={`${edge.fromTopicId}-${edge.toTopicId}`}
-                        type="button"
-                        onClick={() => {
-                          const targetId =
-                            edge.fromTopicId === activeTopicId
-                              ? edge.toTopicId
-                              : edge.fromTopicId
-                          setSelectedTopicId(targetId)
-                        }}
-                        className="w-full text-left p-2 rounded-md bg-[#121218] border border-[#22222c] hover:border-[#6956E3]/50 flex items-center justify-between gap-2 transition-colors"
-                      >
-                        <span className="text-[11px] text-[#d4d4e0] truncate">
-                          {edge.fromTitle} <span className="text-[#6956E3]">↔</span>{' '}
-                          {edge.toTitle}
-                        </span>
-                        <span className="text-[10px] font-mono text-[#9d96e8] shrink-0 tabular-nums">
-                          {edge.sharedResources > 0
-                            ? `${edge.sharedResources} shared`
-                            : `${edge.sharedEntities} entities`}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-[#666]">
-                    Cross-topic bridges appear automatically as topics share key entities or multi-domain sources.
-                  </p>
-                )}
-              </div>
-            </div>
+            /* Interactive SVG Knowledge Graph */
+            <TopicGraphCanvas
+              topics={filteredTopics}
+              edges={graphEdges}
+              domainColorMap={domainColorMap}
+              activeTopicId={activeTopicId}
+              onSelectTopic={handleSelectTopic}
+              onSelectTopicId={setSelectedTopicId}
+            />
           )}
         </section>
 

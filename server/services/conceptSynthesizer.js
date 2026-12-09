@@ -25,6 +25,8 @@ const ACRONYMS = new Map([
   ['nosql', 'NoSQL'],
   ['css', 'CSS'],
   ['html', 'HTML'],
+  ['http', 'HTTP'],
+  ['https', 'HTTPS'],
   ['js', 'JS'],
   ['ts', 'TS'],
   ['ui', 'UI'],
@@ -75,7 +77,127 @@ const GENERIC_NON_TOPICS = new Set([
   'tutorial',
   'guide',
   'podcast',
+  'http',
+  'https',
+  'www',
+  'url',
+  'untitled',
+  'com',
+  'org',
+  'net',
 ])
+
+const BROAD_GENERIC_LABELS = new Set([
+  'ai',
+  'ml',
+  'llm',
+  'llms',
+  'tech',
+  'technology',
+  'coding',
+  'programming',
+  'software',
+  'development',
+  'dev',
+  'engineering',
+  'computer',
+  'computers',
+  'design',
+  'business',
+  'career',
+  'finance',
+  'productivity',
+  'mindset',
+  'learning',
+  'science',
+  'data',
+  'tools',
+  'tool',
+  'tips',
+  'news',
+  'research',
+  'study',
+  'work',
+  'life',
+  'ideas',
+  'resources',
+  'content',
+  'knowledge',
+  'self',
+  'personal',
+  'startup',
+  'startups',
+  'frontend',
+  'backend',
+  'fullstack',
+  'cloud',
+  'security',
+  'math',
+  'health',
+  'fitness',
+  'philosophy',
+  'psychology',
+])
+
+const KNOWN_DOTTED_TECH_LABELS =
+  /^(?:(?:node|next|nuxt|vue|react|three|express|nest|d3|p5|chart|alpine|solid|svelte|astro|ember|backbone|electron|phaser|babylon|pixi|fabric|anime|gsap|deno|bun|web3|ethers)\.js|socket\.io|asp\.net|\.net)$/i
+
+const URL_TLD_PATTERN =
+  '(?:com|org|net|io|dev|ai|co|app|sh|edu|gov|me|tv|gg|be|ly|so|xyz|info|biz|uk|in|de|fr|ca|au|jp|cn|ru|br|nl|se|ch|tech|cloud|site|online|blog|news|page|link|wiki|docs|live|fm|to|cc|vc|is|it|es|pl)'
+
+const BARE_DOMAIN_REGEX = new RegExp(
+  `^[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.${URL_TLD_PATTERN}(?:[:/?#][^\\s]*)?$`,
+  'i'
+)
+
+const SPACED_URL_REGEX = new RegExp(
+  `^(?:https?|www)\\s+(?:www\\s+)?[a-z0-9-]+(?:\\s+[a-z0-9-]+)*\\s+${URL_TLD_PATTERN}\\b`,
+  'i'
+)
+
+export const looksLikeUrlOrDomain = (raw = '') => {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return false
+  if (KNOWN_DOTTED_TECH_LABELS.test(trimmed)) return false
+
+  // Explicit protocol, scheme, or www prefix
+  if (/^(?:https?|ftp|mailto):/i.test(trimmed)) return true
+  if (/:\/\//.test(trimmed)) return true
+  if (/^www\./i.test(trimmed) || /\bwww\.[a-z0-9-]+/i.test(trimmed)) return true
+  if (SPACED_URL_REGEX.test(trimmed)) return true
+
+  // Bare domain or domain + path (e.g. github.com, openai.com/blog/agents, youtu.be/abc)
+  if (!/\s/.test(trimmed) && BARE_DOMAIN_REGEX.test(trimmed)) return true
+
+  // URL query parameters or percent-encoding
+  if (/[?&](?:v|id|utm_[a-z]+|ref|si|feature|list)=/i.test(trimmed)) return true
+  if (/%[0-9a-f]{2}/i.test(trimmed)) return true
+
+  // Multi-segment URL paths or path + opaque IDs (e.g. r/MachineLearning/comments/abc, status/123456)
+  if (!/\s/.test(trimmed)) {
+    if (/^\/?[a-z0-9._-]+(?:\/[a-z0-9._~%+-]+){2,}\/?$/i.test(trimmed)) return true
+    if (/^[a-z0-9_-]+\/(?:[a-z0-9_-]*\d[a-z0-9_-]*|[a-z0-9_-]{12,})$/i.test(trimmed)) return true
+    // Long kebab/underscore URL slugs (5+ hyphenated segments or slug with trailing hex/numeric ID)
+    if (/^[a-z0-9]+(?:-[a-z0-9]+){4,}$/i.test(trimmed)) return true
+    if (/^[a-z0-9]+(?:-[a-z0-9]+){2,}-[0-9a-f]{5,}$/i.test(trimmed)) return true
+    // Opaque hex/base64-like resource IDs (e.g. YouTube/Instagram IDs)
+    if (/^(?:[0-9a-f]{10,}|(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z0-9_-]{9,})$/.test(trimmed)) {
+      return true
+    }
+  }
+
+  return false
+}
+
+export const isBroadGenericTopicLabel = (label = '') => {
+  const normalized = String(label || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^#+/, '')
+    .replace(/\s+/g, ' ')
+  if (!normalized || normalized.includes(' ')) return false
+  return BROAD_GENERIC_LABELS.has(normalized)
+}
 
 const CANONICAL_ALIASES = new Map([
   ['ai agent', 'AI Agents'],
@@ -214,8 +336,10 @@ const formatTitleCaseWord = (word, index) => {
 }
 
 export const canonicalizeTopicLabel = (rawLabel = '') => {
+  if (looksLikeUrlOrDomain(rawLabel)) return ''
+
   const cleaned = cleanRawTopicPhrase(rawLabel)
-  if (!cleaned) return ''
+  if (!cleaned || looksLikeUrlOrDomain(cleaned)) return ''
 
   const normalizedSpaces = cleaned
     .toLowerCase()
@@ -330,19 +454,39 @@ const looksLikePersonNameOnly = (entity = '', tags = []) => {
   return words.every((w) => /^[A-Z][a-z]{2,}$/.test(w))
 }
 
-const extractCandidateTopicLabels = (resource = {}) => {
+const CANONICAL_ALIAS_TARGETS = new Set(CANONICAL_ALIASES.values())
+
+export const extractCandidateTopicLabels = (resource = {}) => {
   const rawTags = normalizeStringList(resource.tags)
   const rawEntities = normalizeStringList(resource.keyEntities)
   const candidates = []
   const seenSignatures = new Set()
+  let order = 0
 
-  const addCandidate = (raw, weight) => {
+  const addCandidate = (raw, baseWeight) => {
+    if (looksLikeUrlOrDomain(raw)) return
     const canonical = canonicalizeTopicLabel(raw)
-    if (!canonical) return
+    if (!canonical || looksLikeUrlOrDomain(canonical)) return
     const sig = getTopicStemSignature(canonical)
     if (!sig || seenSignatures.has(sig)) return
     seenSignatures.add(sig)
-    candidates.push({ title: canonical, slug: slugifyTopic(canonical), weight })
+
+    let weight = baseWeight
+    if (isBroadGenericTopicLabel(canonical)) {
+      // Strongly penalize broad umbrella labels like "AI" so specific sub-topics win
+      weight = baseWeight * 0.42
+    } else if (CANONICAL_ALIAS_TARGETS.has(canonical)) {
+      weight = baseWeight + 0.08
+    } else if (canonical.includes(' ')) {
+      weight = baseWeight + 0.04
+    }
+
+    candidates.push({
+      title: canonical,
+      slug: slugifyTopic(canonical),
+      weight,
+      order: order++,
+    })
   }
 
   // Prefer conceptual tags and conceptual keyEntities first
@@ -364,31 +508,60 @@ const extractCandidateTopicLabels = (resource = {}) => {
     }
   }
 
-  // Fallback to resource title keywords if both tags and keyEntities are empty
-  if (candidates.length === 0 && resource.title) {
-    const cleanedTitle = cleanRawTopicPhrase(resource.title)
-    for (const [aliasKey, canonicalValue] of CANONICAL_ALIASES.entries()) {
-      if (cleanedTitle.toLowerCase().includes(aliasKey)) {
-        addCandidate(canonicalValue, 0.85)
-        break
+  // Check resource title (excluding raw URLs/domains) when no specific sub-topic exists yet
+  const rawTitle = String(resource.title || '').trim()
+  const titleIsUrl = looksLikeUrlOrDomain(rawTitle)
+  const strippedTitle = titleIsUrl
+    ? ''
+    : rawTitle
+        .replace(/(?:https?|ftp):\/\/\S+/gi, ' ')
+        .replace(/\bwww\.\S+/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+
+  const hasSpecificCandidate = candidates.some((c) => !isBroadGenericTopicLabel(c.title))
+
+  if (strippedTitle && !looksLikeUrlOrDomain(strippedTitle)) {
+    const cleanedTitle = cleanRawTopicPhrase(strippedTitle)
+    const lowerCleanedTitle = cleanedTitle.toLowerCase()
+
+    // If all existing candidates are broad (e.g. only "AI") or none exist, promote matching canonical sub-topics from title
+    if (!hasSpecificCandidate) {
+      for (const [aliasKey, canonicalValue] of CANONICAL_ALIASES.entries()) {
+        if (lowerCleanedTitle.includes(aliasKey)) {
+          addCandidate(canonicalValue, 0.88)
+          break
+        }
       }
     }
+
+    // Fallback to title domain/keywords only if no tags or keyEntities produced any candidate
     if (candidates.length === 0) {
-      const domain = inferParentDomain(resource.title, [], [])
+      const domain = inferParentDomain(strippedTitle, [], [])
       if (domain !== 'General Knowledge') {
         addCandidate(domain.split('&')[0].trim(), 0.7)
       } else {
         const titleWords = cleanedTitle
           .split(/\s+/)
-          .filter((w) => w.length > 3 && !LOWERCASE_CONNECTORS.has(w.toLowerCase()))
+          .filter(
+            (w) =>
+              w.length > 3 &&
+              !LOWERCASE_CONNECTORS.has(w.toLowerCase()) &&
+              !GENERIC_NON_TOPICS.has(w.toLowerCase()) &&
+              !looksLikeUrlOrDomain(w)
+          )
           .slice(0, 3)
           .join(' ')
-        addCandidate(titleWords || 'Personal Notes', 0.6)
+        if (titleWords && !looksLikeUrlOrDomain(titleWords)) {
+          addCandidate(titleWords, 0.6)
+        }
       }
     }
   }
 
   return candidates
+    .sort((a, b) => b.weight - a.weight || a.order - b.order)
+    .map(({ title, slug, weight }) => ({ title, slug, weight }))
 }
 
 const computeSetOverlap = (listA = [], listB = []) => {
@@ -412,24 +585,34 @@ export const selectTopicsForResource = (resource = {}, existingTopics = []) => {
   })
 
   const candidates = extractCandidateTopicLabels(resource)
+  const primaryCandidate = candidates[0] || null
+  const hasSpecificPrimaryCandidate = Boolean(
+    primaryCandidate && !isBroadGenericTopicLabel(primaryCandidate.title)
+  )
+
+  const safeTitleForDomain = looksLikeUrlOrDomain(resource.title) ? '' : resource.title || ''
   const resourceDomain = inferParentDomain(
-    candidates[0]?.title || resource.title || '',
+    primaryCandidate?.title || safeTitleForDomain,
     resource.keyEntities,
     resource.tags
   )
   const resourceSignals = [
     ...normalizeStringList(resource.tags),
     ...normalizeStringList(resource.keyEntities),
-  ]
+  ].filter((signal) => !looksLikeUrlOrDomain(signal))
 
   // Score existing user topics for anti-fragmentation matching
   const scoredExisting = []
   for (const topic of userTopics) {
     let score = 0
+    const topicIsBroad = isBroadGenericTopicLabel(topic.title)
 
     for (const cand of candidates) {
       if (areTopicLabelsEquivalent(topic.title, cand.title) || topic.slug === cand.slug) {
-        score = Math.max(score, 0.98)
+        // Avoid letting a broad topic like "AI" score 0.98 when a specific sub-topic like "AI Agents" is present
+        const exactScore =
+          topicIsBroad && hasSpecificPrimaryCandidate ? Math.min(0.55, cand.weight) : 0.98
+        score = Math.max(score, exactScore)
       }
     }
 
@@ -438,7 +621,11 @@ export const selectTopicsForResource = (resource = {}, existingTopics = []) => {
       [topic.title, ...normalizeStringList(topic.keyEntities)]
     )
     if (overlap > 0) {
-      score = Math.max(score, 0.45 + overlap * 0.42)
+      const overlapScore = 0.45 + overlap * 0.42
+      score = Math.max(
+        score,
+        topicIsBroad && hasSpecificPrimaryCandidate ? overlapScore * 0.6 : overlapScore
+      )
     }
 
     const topicDomain = topic.parentTopic || 'General Knowledge'
@@ -459,7 +646,10 @@ export const selectTopicsForResource = (resource = {}, existingTopics = []) => {
     ) {
       const vecSim = cosineSimilarity(resource.embedding, topic.centroidEmbedding)
       if (vecSim >= TOPIC_VECTOR_MATCH_THRESHOLD) {
-        score = Math.max(score, vecSim)
+        score = Math.max(
+          score,
+          topicIsBroad && hasSpecificPrimaryCandidate ? vecSim * 0.6 : vecSim
+        )
       }
     }
 
@@ -500,12 +690,12 @@ export const selectTopicsForResource = (resource = {}, existingTopics = []) => {
     return selected
   }
 
-  const primaryCandidate = candidates[0] || {
+  const chosenPrimary = primaryCandidate || {
     title: 'General Notes',
     slug: 'general-notes',
   }
   const parentTopic = inferParentDomain(
-    primaryCandidate.title,
+    chosenPrimary.title,
     resource.keyEntities,
     resource.tags
   )
@@ -513,8 +703,8 @@ export const selectTopicsForResource = (resource = {}, existingTopics = []) => {
   return [
     {
       existingTopic: null,
-      title: primaryCandidate.title,
-      slug: primaryCandidate.slug || slugifyTopic(primaryCandidate.title) || 'general-notes',
+      title: chosenPrimary.title,
+      slug: chosenPrimary.slug || slugifyTopic(chosenPrimary.title) || 'general-notes',
       parentTopic,
     },
   ]

@@ -103,12 +103,11 @@ export default function ResourceCard({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
   const [retrying, setRetrying] = useState(false)
+  const [showSummary, setShowSummary] = useState(false)
 
   const summary = normalizeSummary(resource.summary)
-  const keyEntities = normalizeList(resource.keyEntities)
   const cleanTags = normalizeList(resource.tags)
   const status = resource.ingestionStatus || 'ready'
-  const embeddingStatus = resource.embeddingStatus || 'idle'
   const searchMeta = resource.searchMeta || null
   const relatedCount = Array.isArray(resource.relatedResources)
     ? resource.relatedResources.length
@@ -120,6 +119,24 @@ export default function ResourceCard({
         ? `https://www.youtube.com/watch?v=${resource.videoId}`
         : resource.url
       : resource.url
+
+  const primaryTopic =
+    typeof resource.primaryTopic === 'string' ? resource.primaryTopic.trim() : ''
+  const maxVisibleTags = primaryTopic ? 2 : 3
+  const visibleTags = cleanTags
+    .filter((tag) => tag.toLowerCase() !== primaryTopic.toLowerCase())
+    .slice(0, maxVisibleTags)
+  const hasSummary = status !== 'pending' && summary.length > 0
+  const hasActiveSearchMatch = Boolean(
+    searchMeta && (searchMeta.matchType === 'semantic' || searchMeta.matchType === 'hybrid')
+  )
+  const matchPercent = hasActiveSearchMatch
+    ? Math.round(
+        (searchMeta.matchType === 'semantic'
+          ? searchMeta.semanticScore || searchMeta.score || 0
+          : searchMeta.score || 0) * 100
+      )
+    : 0
 
   const handleFavorite = async (e) => {
     e.stopPropagation()
@@ -250,8 +267,8 @@ export default function ResourceCard({
             {resource.type === 'video' ? resource.platform || 'video' : resource.type}
           </span>
 
-          {/* Ingestion & Semantic Status Badge */}
-          {searchMeta && (searchMeta.matchType === 'semantic' || searchMeta.matchType === 'hybrid') ? (
+          {/* Minimal Status Badge (active search % match or TL;DR ready) */}
+          {hasActiveSearchMatch ? (
             <span
               className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-full bg-[#1e1b2e]/95 border border-[#6956E3]/60 text-[#B4A9FF] font-mono tabular-nums"
               title={
@@ -261,21 +278,14 @@ export default function ResourceCard({
               }
             >
               <i className="ti ti-sparkles text-[10px]" />
-              {searchMeta.matchType === 'semantic'
-                ? `${Math.round((searchMeta.semanticScore || searchMeta.score || 0) * 100)}% semantic`
-                : `${Math.round((searchMeta.score || 0) * 100)}% match`}
+              {matchPercent}% match
             </span>
           ) : status === 'pending' ? (
             <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-full bg-[#141326]/90 border border-[#534AB7]/60 text-[#b4aef2]">
               <i className="ti ti-loader-2 animate-spin text-[10px]" />
               Analyzing
             </span>
-          ) : embeddingStatus === 'pending' ? (
-            <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-full bg-[#141326]/90 border border-[#534AB7]/50 text-[#b4aef2]">
-              <i className="ti ti-loader-2 animate-spin text-[10px]" />
-              Indexing
-            </span>
-          ) : status === 'ready' && summary.length > 0 ? (
+          ) : hasSummary ? (
             <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-full bg-[#0c1b14]/90 border border-[#1D9E75]/40 text-[#5DCAA5]">
               <i className="ti ti-sparkles text-[10px]" />
               TL;DR
@@ -297,125 +307,136 @@ export default function ResourceCard({
 
         {/* Card Body */}
         <div className="p-3 flex-1 flex flex-col">
-          <p className="text-xs font-medium text-[#d4d4d4] mb-1 truncate" title={resource.title}>
+          <p className="text-xs font-medium text-[#d4d4d4] mb-0.5 truncate" title={resource.title}>
             {resource.title}
           </p>
-          <p className="text-[10px] text-[#555] mb-2 truncate">
+          <p className="text-[10px] text-[#555] mb-2 truncate min-h-[15px]">
             {resource.type === 'video' &&
               `${resource.channel || ''}${resource.duration ? ' · ' + resource.duration : ''}`}
             {resource.type === 'link' && resource.siteName}
             {resource.type === 'note' && resource.body}
           </p>
 
-          {/* Phase 1: 3-Bullet AI Summary Preview */}
-          {status === 'pending' && (
-            <div className="bg-[#141414] border border-[#222] rounded-md p-2 mb-2 space-y-1.5">
-              <div className="h-2 w-11/12 rounded bg-[#222] animate-pulse" />
-              <div className="h-2 w-9/12 rounded bg-[#222] animate-pulse" />
-              <div className="h-2 w-10/12 rounded bg-[#222] animate-pulse" />
-            </div>
-          )}
-
-          {status !== 'pending' && summary.length > 0 && (
-            <ul className="bg-[#141414] border border-[#222] rounded-md p-2 mb-2 space-y-1">
-              {summary.slice(0, 3).map((bullet, idx) => (
-                <li key={idx} className="flex items-start gap-1.5 text-[11px] text-[#a6a6a6] leading-snug">
-                  <span className="w-1 h-1 rounded-full bg-[#7F77DD] mt-1.5 shrink-0" />
-                  <span className="line-clamp-2">{bullet}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {status === 'failed' && summary.length === 0 && (
-            <div className="bg-[#181212] border border-red-500/20 rounded-md px-2 py-1.5 mb-2 flex items-center justify-between gap-2">
-              <span className="text-[10px] text-[#888]">AI summary unavailable</span>
-              <button
-                type="button"
-                onClick={handleRetryIngest}
-                disabled={retrying}
-                className="text-[10px] text-[#9990e0] hover:text-white disabled:opacity-50 inline-flex items-center gap-0.5"
-              >
-                <i className={`ti ${retrying ? 'ti-loader-2 animate-spin' : 'ti-refresh'} text-[11px]`} />
-                Retry
-              </button>
-            </div>
-          )}
-
-          {/* Phase 3: Primary Topic & Phase 1: Key Entity Chips */}
-          {(resource.primaryTopic || keyEntities.length > 0) && (
-            <div className="flex flex-wrap gap-1 mb-2">
-              {resource.primaryTopic && (
+          {/* Single-line pill row: subtle primary topic + up to 2-3 muted #tags */}
+          {(primaryTopic || visibleTags.length > 0) && (
+            <div className="flex items-center gap-1 mb-2 overflow-hidden">
+              {primaryTopic && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation()
                     if (onTopicClick) {
-                      onTopicClick(resource.primaryTopic)
+                      onTopicClick(primaryTopic)
                     } else {
-                      onEntityClick?.(resource.primaryTopic)
+                      onEntityClick?.(primaryTopic)
                     }
                   }}
-                  className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#18221e] border border-[#1D9E75]/40 text-[#5DCAA5] hover:border-[#5DCAA5] hover:text-white transition-colors inline-flex items-center gap-0.5"
-                  title={`Open "${resource.primaryTopic}" in Topic Tree`}
+                  className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#15201c] border border-[#1D9E75]/35 text-[#5DCAA5] hover:border-[#5DCAA5]/80 hover:text-white transition-colors inline-flex items-center gap-0.5 max-w-[130px] shrink-0"
+                  title={`Open "${primaryTopic}" in Topic Tree`}
                 >
-                  <i className="ti ti-sitemap text-[9px]" />
-                  {resource.primaryTopic}
+                  <i className="ti ti-sitemap text-[9px] shrink-0" />
+                  <span className="truncate">{primaryTopic}</span>
                 </button>
               )}
-              {keyEntities.slice(0, 3).map((entity) => (
-                <button
-                  key={entity}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onEntityClick?.(entity)
-                  }}
-                  className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#1e1e2e] border border-[#2d2b47] text-[#a9a2ec] hover:border-[#7F77DD] hover:text-white transition-colors"
-                  title={`Filter by ${entity}`}
-                >
-                  {entity}
-                </button>
-              ))}
-              {keyEntities.length > 3 && (
-                <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#181824] text-[#6d68a8]">
-                  +{keyEntities.length - 3}
-                </span>
-              )}
+              {visibleTags.map((tag) => {
+                const label = tag.startsWith('#') ? tag : `#${tag}`
+                return (
+                  <span
+                    key={tag}
+                    title={label}
+                    className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#1c1c20] text-[#6d6d78] truncate max-w-[88px] shrink"
+                  >
+                    {label}
+                  </span>
+                )
+              })}
             </div>
           )}
 
-          {/* Tags — empty strings filtered out */}
-          {cleanTags.length > 0 && (
-            <div className="flex flex-wrap gap-1 mb-2">
-              {cleanTags.map((tag) => (
-                <span
-                  key={tag}
-                  className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#1e1e1e] text-[#666]"
-                >
-                  {tag}
-                </span>
-              ))}
+          {/* On-demand collapsible 3-bullet AI TL;DR */}
+          {hasSummary && (
+            <div
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                showSummary ? 'grid-rows-[1fr] opacity-100 mb-2' : 'grid-rows-[0fr] opacity-0'
+              }`}
+              aria-hidden={!showSummary}
+            >
+              <div className="overflow-hidden">
+                <ul className="bg-[#141418] border border-[#23232e] rounded-md p-2 space-y-1.5">
+                  {summary.slice(0, 3).map((bullet, idx) => (
+                    <li
+                      key={idx}
+                      className="flex items-start gap-1.5 text-[11px] text-[#a9a9b6] leading-snug"
+                    >
+                      <span className="w-1 h-1 rounded-full bg-[#7F77DD] mt-1.5 shrink-0" />
+                      <span>{bullet}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
           )}
 
           {/* Footer */}
-          <div className="flex items-center justify-between mt-auto pt-1">
+          <div className="flex items-center justify-between gap-2 mt-auto pt-1.5 border-t border-[#202026]">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[9px] text-[#444] tabular-nums">
+              <span className="text-[9px] text-[#555] tabular-nums shrink-0">
                 {new Date(resource.createdAt).toLocaleDateString()}
               </span>
               {relatedCount > 0 && (
                 <span
-                  className="inline-flex items-center gap-0.5 text-[9px] text-[#8d85d6] tabular-nums"
+                  className="inline-flex items-center gap-0.5 text-[9px] text-[#8d85d6] tabular-nums shrink-0"
                   title={`${relatedCount} semantically connected ${relatedCount === 1 ? 'idea' : 'ideas'}`}
                 >
                   <i className="ti ti-git-branch text-[10px]" />
                   {relatedCount}
                 </span>
               )}
+              {status === 'failed' && summary.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handleRetryIngest}
+                  disabled={retrying}
+                  className="text-[10px] text-[#9990e0] hover:text-white disabled:opacity-50 inline-flex items-center gap-0.5 shrink-0"
+                  title="Retry AI summarization"
+                >
+                  <i className={`ti ${retrying ? 'ti-loader-2 animate-spin' : 'ti-refresh'} text-[10px]`} />
+                  Retry
+                </button>
+              )}
             </div>
-            <div className="flex gap-1.5 items-center">
+
+            <div className="flex gap-1.5 items-center shrink-0">
+              {hasSummary && (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setShowSummary((prev) => !prev)
+                    }}
+                    aria-expanded={showSummary}
+                    title={showSummary ? 'Collapse AI summary' : 'Expand AI summary'}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                      showSummary
+                        ? 'bg-[#1e1b2e] border border-[#6956E3]/50 text-[#c9c2ff]'
+                        : 'bg-[#16161d] border border-[#262632] text-[#9d96df] hover:border-[#534AB7]/70 hover:text-white'
+                    }`}
+                  >
+                    <span aria-hidden="true" className="text-[10px] leading-none">
+                      ✦
+                    </span>
+                    <span>Summary</span>
+                    <i
+                      className={`ti ti-chevron-down text-[10px] transition-transform duration-200 ${
+                        showSummary ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  <span className="w-px h-3 bg-[#24242c]" aria-hidden="true" />
+                </>
+              )}
+
               {externalUrl && (
                 <a
                   href={externalUrl}

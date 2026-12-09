@@ -7,7 +7,10 @@ import { indexResource } from '../services/semanticIndexer.js'
 import {
   areTopicLabelsEquivalent,
   canonicalizeTopicLabel,
+  extractCandidateTopicLabels,
   inferParentDomain,
+  isBroadGenericTopicLabel,
+  looksLikeUrlOrDomain,
   removeResourceFromTopics,
   selectTopicsForResource,
   slugifyTopic,
@@ -139,6 +142,100 @@ test('selectTopicsForResource merges into existing canonical/semantic topics and
   )
   assert.equal(isolatedSelected[0].existingTopic, null)
   assert.equal(isolatedSelected[0].title, 'Stoicism')
+})
+
+test('extractCandidateTopicLabels filters raw URLs, domains, and URL slugs while preserving tech names', () => {
+  assert.equal(looksLikeUrlOrDomain('https://openai.com/blog/agents'), true)
+  assert.equal(looksLikeUrlOrDomain('http://example.com/page'), true)
+  assert.equal(looksLikeUrlOrDomain('www.youtube.com/watch?v=dQw4w9WgXcQ'), true)
+  assert.equal(looksLikeUrlOrDomain('docs.python.org/3/library'), true)
+  assert.equal(looksLikeUrlOrDomain('how-to-build-ai-agents-in-production'), true)
+  assert.equal(looksLikeUrlOrDomain('Node.js'), false)
+  assert.equal(looksLikeUrlOrDomain('Next.js'), false)
+  assert.equal(looksLikeUrlOrDomain('HTTP Caching'), false)
+
+  // Untitled link with URL title and URL-like tags/entities never becomes a URL topic node
+  const untitledLinkCandidates = extractCandidateTopicLabels({
+    title: 'https://www.reddit.com/r/MachineLearning/comments/abc123/some-post',
+    tags: ['https://example.com', 'www.github.com', 'how-to-build-an-agent-from-scratch'],
+    keyEntities: ['openai.com/index', 'dQw4w9WgXcQ'],
+  })
+  assert.deepEqual(untitledLinkCandidates, [])
+
+  const untitledSelection = selectTopicsForResource(
+    {
+      userId: 'user-a',
+      title: 'https://example.com/posts/2026/04/my-untitled-link',
+      tags: [],
+      keyEntities: [],
+    },
+    []
+  )
+  assert.equal(untitledSelection[0].title, 'General Notes')
+
+  // Legitimate dotted tech topics remain intact
+  const nodeCandidates = extractCandidateTopicLabels({
+    title: 'Scaling Node.js APIs',
+    tags: ['node.js', 'www.medium.com'],
+    keyEntities: ['HTTP Caching'],
+  })
+  assert.equal(nodeCandidates[0].title, 'Node.js')
+  assert.equal(nodeCandidates.some((c) => c.title === 'HTTP Caching'), true)
+})
+
+test('broad generic single-word labels like AI are penalized so specific sub-topics like AI Agents form cleanly', () => {
+  assert.equal(isBroadGenericTopicLabel('AI'), true)
+  assert.equal(isBroadGenericTopicLabel('AI Agents'), false)
+
+  // Candidate extraction ranks specific sub-topic "AI Agents" ahead of broad tag "AI"
+  const candidates = extractCandidateTopicLabels({
+    title: 'Production Agent Loops',
+    tags: ['ai'],
+    keyEntities: ['AI Agents', 'Tool Verification'],
+  })
+  assert.equal(candidates[0].title, 'AI Agents')
+  assert.ok(candidates[0].weight > candidates.find((c) => c.title === 'AI').weight)
+
+  // Even when a broad "AI" topic already exists with a close centroid, "AI Agents" forms cleanly instead of getting swallowed
+  const existingWithBroadAi = [
+    {
+      _id: 'topic-broad-ai',
+      userId: 'user-a',
+      title: 'AI',
+      slug: 'ai',
+      parentTopic: 'AI & Machine Learning',
+      keyEntities: ['AI', 'LLMs'],
+      embeddingModel: 'gemini-embedding-001',
+      centroidEmbedding: [0.96, 0.28, 0],
+    },
+  ]
+
+  const specificSelected = selectTopicsForResource(
+    {
+      userId: 'user-a',
+      title: 'Deterministic Tool Loops for AI Agents',
+      tags: ['ai', 'ai-agents'],
+      keyEntities: ['AI Agents', 'Eval Harness'],
+      embeddingModel: 'gemini-embedding-001',
+      embedding: [0.95, 0.31, 0],
+    },
+    existingWithBroadAi
+  )
+  assert.equal(specificSelected.length, 1)
+  assert.equal(specificSelected[0].existingTopic, null)
+  assert.equal(specificSelected[0].title, 'AI Agents')
+
+  // A resource that ONLY has broad "AI" still merges cleanly into existing "AI"
+  const broadOnlySelected = selectTopicsForResource(
+    {
+      userId: 'user-a',
+      title: 'Weekly Industry Roundup',
+      tags: ['ai'],
+      keyEntities: [],
+    },
+    existingWithBroadAi
+  )
+  assert.equal(broadOnlySelected[0].existingTopic?._id, 'topic-broad-ai')
 })
 
 test('validateAndNormalizeSynthesis preserves valid citations and strips out-of-bounds markers', () => {
