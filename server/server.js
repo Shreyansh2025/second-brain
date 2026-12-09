@@ -8,6 +8,7 @@ import errorhandler from './middleware/errorHandler.js'
 import resourceRoutes from './routes/resourceRoutes.js'
 import topicRoutes from './routes/topicRoutes.js'
 import authRoutes from './routes/authRoutes.js'
+import askRoutes from './routes/askRoutes.js'
 import { setupBot } from './bot/telegramBot.js'
 import { setIO } from './utils/socket.js'
 import jwt from 'jsonwebtoken'
@@ -29,6 +30,7 @@ app.use(express.urlencoded({ extended: true }))
 app.use('/api/auth', authRoutes)
 app.use('/api/resources', resourceRoutes)
 app.use('/api/topics', topicRoutes)
+app.use('/api/ask', askRoutes)
 
 app.get('/', (req, res) => {
   res.json({ message: 'Second Brain API is running' })

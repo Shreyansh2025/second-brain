@@ -1,16 +1,22 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import Sidebar from './Sidebar'
 import AddResourceModal from './AddResourceModal'
+import CopilotDrawer from './CopilotDrawer'
+import ResourceDetailModal from './ResourceDetailModal'
 import { useResources } from '../hooks/useResources'
 import { useAuth } from '../hooks/useAuth'
+import { deleteResource, getResource } from '../services/resourceService'
+import { dummyResources } from '../data/dummyData'
 
 const READ_ONLY_DEMO_MESSAGE =
   'Read-only demo mode — Owner login required for live AI ingestion.'
 
 export default function Layout({ children, onOpenLogin }) {
-  const { counts, tags, refresh } = useResources()
+  const { allResources, counts, tags, refresh } = useResources()
   const [activeNav, setActiveNav] = useState('all')
   const [showModal, setShowModal] = useState(false)
+  const [showCopilot, setShowCopilot] = useState(false)
+  const [citedResource, setCitedResource] = useState(null)
   const [showSidebar, setShowSidebar] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
@@ -46,10 +52,18 @@ export default function Layout({ children, onOpenLogin }) {
       const isTyping =
         tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable
 
-      // Esc — close modal first, then clear search
+      // Esc — close cited modal / add modal / copilot drawer first, then clear search
       if (e.key === 'Escape') {
+        if (citedResource) {
+          setCitedResource(null)
+          return
+        }
         if (showModal) {
           setShowModal(false)
+          return
+        }
+        if (showCopilot) {
+          setShowCopilot(false)
           return
         }
         if (searchQuery) {
@@ -60,15 +74,22 @@ export default function Layout({ children, onOpenLogin }) {
         }
       }
 
+      // Ctrl+Shift+K — toggle Ask Second Brain Copilot drawer
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setShowCopilot((prev) => !prev)
+        return
+      }
+
       // Ctrl+K — focus search bar
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         searchInputRef.current?.focus()
         return
       }
 
       // N — open add resource modal (only when not typing anywhere)
-      if (e.key === 'n' && !isTyping && !showModal) {
+      if (e.key === 'n' && !isTyping && !showModal && !showCopilot) {
         e.preventDefault()
         if (isDemoMode) {
           notifyReadOnlyDemo()
@@ -80,7 +101,7 @@ export default function Layout({ children, onOpenLogin }) {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [showModal, searchQuery, isDemoMode, notifyReadOnlyDemo])
+  }, [showModal, showCopilot, citedResource, searchQuery, isDemoMode, notifyReadOnlyDemo])
 
   const handleSearchChange = (e) => {
     setSearchQuery(e.target.value)
@@ -117,6 +138,48 @@ export default function Layout({ children, onOpenLogin }) {
       return
     }
     setShowModal(true)
+  }
+
+  const handleCopilotCitationClick = async (citation) => {
+    if (!citation) return
+    if (citation.kind === 'topic') {
+      handleTopicClick(citation.id || citation.title)
+      setShowCopilot(false)
+      return
+    }
+
+    const pool = isDemoMode ? dummyResources : allResources
+    const localMatch = pool.find((r) => String(r._id) === String(citation.id))
+    if (localMatch) {
+      setCitedResource(localMatch)
+      return
+    }
+
+    if (!isDemoMode && citation.id) {
+      try {
+        const res = await getResource(citation.id)
+        if (res.data?.data) {
+          setCitedResource(res.data.data)
+        }
+      } catch {
+        // silent fallback
+      }
+    }
+  }
+
+  const handleDeleteCitedResource = async (id) => {
+    if (isDemoMode) {
+      notifyReadOnlyDemo()
+      return
+    }
+    try {
+      await deleteResource(id)
+      setCitedResource(null)
+      setRefreshKey((prev) => prev + 1)
+      refresh()
+    } catch {
+      // silent
+    }
   }
 
   return (
@@ -210,7 +273,19 @@ export default function Layout({ children, onOpenLogin }) {
             )}
           </div>
 
-          <div className="ml-auto flex-shrink-0">
+          <div className="ml-auto flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowCopilot(true)}
+              title="Ask Second Brain (Ctrl+Shift+K)"
+              className="h-7 px-2 sm:px-2.5 bg-[#1b1930] border border-[#6956E3]/55 hover:border-[#8e82f3] hover:bg-[#232042] text-[#d2cbff] hover:text-white rounded-md flex items-center gap-1.5 transition-colors"
+            >
+              <i className="ti ti-sparkles text-xs text-[#a99eff]" />
+              <span className="text-xs font-medium hidden sm:inline">
+                Ask Second Brain
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={handleAddResourceClick}
@@ -265,6 +340,45 @@ export default function Layout({ children, onOpenLogin }) {
             <i className="ti ti-x text-xs" />
           </button>
         </div>
+      )}
+
+      <CopilotDrawer
+        open={showCopilot}
+        onClose={() => setShowCopilot(false)}
+        isDemoMode={isDemoMode}
+        onOpenLogin={() => {
+          setShowCopilot(false)
+          onOpenLogin?.()
+        }}
+        onCitationClick={handleCopilotCitationClick}
+      />
+
+      {citedResource && (
+        <ResourceDetailModal
+          key={citedResource._id}
+          resource={citedResource}
+          allResources={isDemoMode ? dummyResources : allResources}
+          onClose={() => setCitedResource(null)}
+          onDelete={handleDeleteCitedResource}
+          onUpdated={(updated) => {
+            setCitedResource(updated)
+            setRefreshKey((prev) => prev + 1)
+            refresh()
+          }}
+          onEntityClick={(entity) => {
+            setCitedResource(null)
+            setShowCopilot(false)
+            handleEntityClick(entity)
+          }}
+          onTopicClick={(topicRef) => {
+            setCitedResource(null)
+            setShowCopilot(false)
+            handleTopicClick(topicRef)
+          }}
+          onSelectResource={(peer) => setCitedResource(peer)}
+          isReadOnly={isDemoMode}
+          onReadOnlyAction={notifyReadOnlyDemo}
+        />
       )}
 
       {!isDemoMode && showModal && (

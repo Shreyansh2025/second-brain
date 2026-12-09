@@ -8,6 +8,7 @@ import { analyzeScreenshot } from '../services/screenshotProcessor.js'
 import { enqueueContentIngestion, shouldIngestResource } from '../services/contentIngestor.js'
 import { enqueueSemanticIndexing, searchUserResourcesHybrid } from '../services/semanticIndexer.js'
 import { maybeTriggerTopicBackfill } from '../services/conceptSynthesizer.js'
+import { askVaultCopilot, formatCopilotTelegramReply } from '../services/copilotAgent.js'
 import { emitToUser } from '../utils/socket.js'
 import { fetchSafePageTitle } from '../utils/urlSafety.js'
 import {
@@ -272,7 +273,7 @@ export const setupBot = () => {
       const user = await getUser(ctx.from.id)
       if (user) {
         await ctx.reply(
-          `Welcome back ${user.name}! 🧠\n\nSend me anything to save it:\n\n🔗 URL → link\n▶️ YouTube URL → video\n📸 Screenshot → OCR pipeline\n📝 Text → note\n\n/list — recent saves\n/topics — synthesized knowledge topics\n/digest — this week\n/search [query] — hybrid search\n/disconnect — unlink Telegram`
+          `Welcome back ${user.name}! 🧠\n\nSend me anything to save it:\n\n🔗 URL → link\n▶️ YouTube URL → video\n📸 Screenshot → OCR pipeline\n📝 Text → note\n\n/ask [question] — ask your Second Brain\n/list — recent saves\n/topics — synthesized knowledge topics\n/digest — this week\n/search [query] — hybrid search\n/disconnect — unlink Telegram`
         )
       } else {
         await ctx.reply(
@@ -497,6 +498,56 @@ export const setupBot = () => {
     } catch (err) {
       console.error('Bot /search error:', err)
       await ctx.reply('❌ Search failed. Try again.')
+    }
+  })
+
+  bot.command('ask', async (ctx) => {
+    try {
+      const user = await getUser(ctx.from.id)
+      if (!user) {
+        return await ctx.reply(
+          'Connect first: generate a code in Settings and send /connect YOUR_CODE'
+        )
+      }
+
+      const question = ctx.message.text
+        .replace(/^\/ask(?:@\S+)?\s*/i, '')
+        .trim()
+
+      if (!question) {
+        return await ctx.reply(
+          'Usage: /ask How do AI agent harnesses handle retries and guardrails?'
+        )
+      }
+
+      if (question.length > 600) {
+        return await ctx.reply('Please keep your /ask question under 600 characters.')
+      }
+
+      await ctx.sendChatAction('typing').catch(() => {})
+      const thinkingMsg = await ctx.reply('🧠 Searching your Second Brain vault…')
+
+      const result = await askVaultCopilot({
+        userId: user._id,
+        question,
+      })
+
+      const formatted = formatCopilotTelegramReply(result, MAX_TELEGRAM_MESSAGE_LENGTH)
+
+      if (thinkingMsg?.chat?.id && thinkingMsg?.message_id) {
+        await ctx.telegram
+          .editMessageText(thinkingMsg.chat.id, thinkingMsg.message_id, undefined, formatted, {
+            disable_web_page_preview: true,
+          })
+          .catch(async () => {
+            await ctx.reply(formatted, { disable_web_page_preview: true })
+          })
+      } else {
+        await ctx.reply(formatted, { disable_web_page_preview: true })
+      }
+    } catch (err) {
+      console.error('Bot /ask error:', err)
+      await ctx.reply('❌ Could not answer right now. Try again shortly.')
     }
   })
 

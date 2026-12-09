@@ -6,7 +6,8 @@ import { generateTelegramLinkCode, disconnectTelegram } from '../services/resour
 const SHORTCUTS = [
   { keys: ['N'], desc: 'Add new resource' },
   { keys: ['Ctrl', 'K'], desc: 'Focus search bar' },
-  { keys: ['Esc'], desc: 'Close modal / clear search' },
+  { keys: ['Ctrl', 'Shift', 'K'], desc: 'Open Ask Second Brain Copilot' },
+  { keys: ['Esc'], desc: 'Close modal / drawer / clear search' },
 ]
 
 const STACK = [
