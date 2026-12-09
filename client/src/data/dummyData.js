@@ -42,13 +42,13 @@ export const dummyResources = [
     title: 'Hybrid RAG: Dense Vectors, BM25 & Reciprocal Rank Fusion',
     url: 'https://www.anthropic.com/research/contextual-retrieval',
     siteName: 'anthropic.com',
-    tags: ['rag', 'vector-search', 'embeddings'],
+    tags: ['rag', 'graphrag', 'vector-search', 'embeddings'],
     summary: [
       'Combining dense semantic embeddings with lexical BM25 retrieval via Reciprocal Rank Fusion catches both conceptual matches and exact identifiers.',
       'Overlapping semantic chunks (400–600 tokens) with title and entity headers preserve context that naive fixed-width splitting drops.',
       'Re-ranking top candidates before synthesis cuts irrelevant citations and improves grounded answer faithfulness.',
     ],
-    keyEntities: ['Reciprocal Rank Fusion', 'BM25', 'Dense Embeddings', 'Chunking', 'Indexing'],
+    keyEntities: ['GraphRAG', 'Reciprocal Rank Fusion', 'BM25', 'Dense Embeddings', 'Chunking', 'Indexing'],
     primaryTopic: 'RAG & Vector Search',
     extractedText:
       'Pure vector search excels at paraphrased intent but struggles with exact error codes, library names, and acronyms. Hybrid pipelines fuse dense cosine similarity with BM25 lexical scores using Reciprocal Rank Fusion (RRF), yielding substantially higher recall at top-k without requiring expensive fine-tuning.',
@@ -323,6 +323,7 @@ export const dummyTopics = [
       },
     ],
     keyEntities: [
+      'GraphRAG',
       'Reciprocal Rank Fusion',
       'BM25',
       'Dense Embeddings',

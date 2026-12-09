@@ -25,7 +25,7 @@
 
 ## What is Second Brain?
 
-Second Brain is a full-stack personal knowledge vault that turns scattered YouTube videos, articles, screenshots, and notes into a structured, semantically connected knowledge graph. Save content from the web dashboard or directly from Telegram — Second Brain automatically tags it, matches YouTube videos from screenshots, extracts transcripts/articles for a **3-bullet TL;DR summary** and **key entities**, indexes **vector embeddings** for **hybrid semantic + keyword search** and **Connected Ideas**, and organizes your library into a **Topic Tree** of auto-updated **Living Concept Notes**.
+Second Brain is a full-stack personal knowledge vault that turns scattered YouTube videos, articles, screenshots, and notes into a structured, semantically connected knowledge graph. Save content from the web dashboard or directly from Telegram — Second Brain automatically tags it, matches YouTube videos from screenshots, extracts transcripts/articles for an on-demand **3-bullet TL;DR summary** and **key entities**, indexes **vector embeddings** for **hybrid semantic + keyword search** and **Connected Ideas**, organizes your library into an interactive **SVG Topic Graph** & **Living Concept Notes**, and lets you query your entire vault with a **Phase 4 Agentic Multi-Hop RAG (`/ask` Copilot)** via slide-over drawer (`Ctrl+Shift+K`) or Telegram `/ask`. Unauthenticated visitors land directly in an interactive **Read-Only Demo Workspace** with zero backend LLM spend.
 
 **Live:** https://second-brain-shreyansh.vercel.app
 
@@ -33,43 +33,51 @@ Second Brain is a full-stack personal knowledge vault that turns scattered YouTu
 
 ## Architecture
 
-Saving any resource returns immediately while a non-blocking, three-stage AI pipeline runs in the background with bounded concurrency (`p-limit`), graceful fallbacks, and real-time JWT-authenticated Socket.IO + in-place Telegram updates:
+Saving any resource returns immediately while a non-blocking, three-stage AI pipeline runs in the background with bounded concurrency (`p-limit`), graceful fallbacks, and real-time JWT-authenticated Socket.IO + in-place Telegram updates — feeding an on-demand **Stage 4 Agentic Multi-Hop RAG Copilot (`POST /api/ask` & Telegram `/ask`)**:
 
 ```mermaid
 flowchart LR
-    subgraph Clients["Capture & Exploration Clients"]
-        WEB["Web Dashboard<br/>(React 19 + Vite 8 + Tailwind v4)"]
-        TG["Telegram Bot<br/>(Telegraf: URLs, Notes, OCR, /search, /topics)"]
+    subgraph Clients["Capture &amp; Exploration Clients"]
+        WEB["Web Dashboard + Copilot Drawer<br/>(React 19 + Vite 8 + Tailwind v4<br/>Read-Only Demo Mode &amp; Ctrl+Shift+K)"]
+        TG["Telegram Bot<br/>(Telegraf: URLs, Notes, OCR,<br/>/search, /topics, /ask)"]
     end
 
     subgraph Core["Backend Server (Node.js ESM + Express 4 + Socket.IO)"]
-        API["REST API<br/>(/api/auth, /api/resources, /api/topics)"]
+        API["REST API<br/>(/api/auth, /api/resources,<br/>/api/topics, /api/ask)"]
         WS["JWT-Isolated Socket.IO<br/>(user:&lt;id&gt; rooms)"]
         DB[("MongoDB Atlas<br/>(Resource, TopicNote, User)")]
     end
 
     subgraph Pipeline["Non-Blocking Async AI Pipeline (p-limit)"]
-        P1["Stage 1: Content Ingestion<br/>(contentIngestor.js)<br/>YouTube Captions / SSRF-Safe Article / OCR<br/>→ Groq 3-Bullet TL;DR &amp; Key Entities"]
-        P2["Stage 2: Semantic Indexing<br/>(semanticIndexer.js)<br/>Overlapping Chunks → Gemini 768-d Vectors<br/>→ Hybrid Search &amp; Connected Ideas"]
-        P3["Stage 3: Knowledge Graph<br/>(conceptSynthesizer.js)<br/>Canonical Topic Clustering + Evaluator-Optimizer<br/>→ Living Concept Notes with [1], [2] Citations"]
+        P1["Phase 1: Content Ingestion<br/>(contentIngestor.js)<br/>YouTube Captions / SSRF-Safe Article / OCR<br/>→ Groq 3-Bullet TL;DR &amp; Key Entities"]
+        P2["Phase 2: Semantic Indexing<br/>(semanticIndexer.js)<br/>Overlapping Chunks → Gemini 768-d Vectors<br/>→ Hybrid Search &amp; Connected Ideas"]
+        P3["Phase 3: Knowledge Graph<br/>(conceptSynthesizer.js)<br/>Canonical Topic Clustering + Evaluator-Optimizer<br/>→ Living Concept Notes &amp; SVG Graph"]
+    end
+
+    subgraph Copilot["Phase 4: Agentic Multi-Hop RAG (copilotAgent.js)"]
+        P4["Bounded Multi-Hop /ask Pipeline<br/>1. Sub-Query Decomposition (1-3 queries)<br/>2. Hybrid Chunk + TopicNote Retrieval<br/>3. 1-Hop Graph Expansion (relatedResources)<br/>4. Strict [1],[2] Citations + Low-Evidence Refusal"]
     end
 
     subgraph External["AI &amp; Media Providers"]
-        GROQ["Groq LLM<br/>(TL;DR, Entities, OCR, Living Notes)"]
+        GROQ["Groq LLM<br/>(TL;DR, Entities, OCR,<br/>Living Notes, /ask Synthesis)"]
         GEM["Gemini Embeddings<br/>(gemini-embedding-001)"]
         YT["YouTube Data API v3 +<br/>Tesseract.js OCR + Cloudinary"]
     end
 
-    WEB -- "JWT REST" --> API
+    WEB -- "JWT REST / /api/ask" --> API
     TG -- "One-Time Hashed Link Code" --> API
     API -- "1. Immediate Persist (201)" --> DB
     API -- "2. Async Enqueue" --> P1
+    API -- "POST /api/ask" --> P4
     P1 --> P2 --> P3
 
     P1 <--> GROQ
     P1 <--> YT
     P2 <--> GEM
     P3 <--> GROQ
+    P4 <--> DB
+    P4 <--> GEM
+    P4 <--> GROQ
 
     P1 -. "Persist TL;DR &amp; Entities" .-> DB
     P2 -. "Persist Chunks, Vectors &amp; Related" .-> DB
@@ -80,6 +88,7 @@ flowchart LR
     P3 -- "Live topic:updated" --> WS
     WS -- "Real-Time UI Sync" --> WEB
     P1 -- "In-Place Message Edit" --> TG
+    P4 -- "Grounded Cited Answer" --> API
 ```
 
 ---
@@ -98,45 +107,54 @@ flowchart LR
 
 ## Features
 
-### Core Library & Real-Time Sync
+### Core Library, Calm Cards & Instant Read-Only Demo Mode
 - 📎 **Save anything** — YouTube videos, web links/articles, Instagram reels, and notes
+- 🧘 **Decluttered calm card layout** — clean single-line topic + `#tag` pill row, minimal status badges (`TL;DR` or `% match` during search), and an on-demand `✦ Summary ▾` footer toggle that expands/collapses the 3-bullet AI TL;DR inline
+- 👁️ **Instant Read-Only Demo Workspace** — unauthenticated visitors explore a pre-populated AI & System Design vault (with `✦ Summary ▾`, Connected Ideas, SVG Topic Graph, Weekly Digest, and pre-seeded Copilot Q&A) with zero backend LLM calls while write/AI actions require Owner Login
 - ⚡ **Live Socket.IO sync** — JWT-authenticated per-user rooms sync additions, edits, deletes, AI summaries, and Topic Tree updates across tabs and Telegram instantly
 - 🔍 **Hybrid semantic + keyword search** — combines dense vector similarity with exact & entity matching across titles, tags, notes, OCR text, AI summaries, key entities, and transcripts (with automatic keyword fallback)
 - ⭐ **Favorites & Weekly Digest** — star key items and review everything saved over the last 7 days grouped by day
-- ⌨️ **Keyboard shortcuts** — `N` to add a resource, `Ctrl+K` to search, `Esc` to close modals or clear filters
+- ⌨️ **Keyboard shortcuts** — `N` to add a resource, `Ctrl+K` to search, `Ctrl+Shift+K` to open **Ask Second Brain** Copilot, `Esc` to close modals/drawer or clear filters
 
-### Automated AI Content Ingestion & Synthesis
+### Phase 1: Automated AI Content Ingestion & Synthesis
 - ✨ **Non-blocking background ingestion (`contentIngestor.js`)** — saving from the Web UI or Telegram returns immediately while ingestion runs asynchronously with concurrency throttling (`p-limit`)
 - 🎬 **YouTube transcript & metadata synthesis** — safely fetches available captions via YouTube InnerTube (with automatic fallback to YouTube Data API v3 title/channel/description metadata if captions are unavailable)
 - 🌐 **SSRF-safe article extraction** — fetches readable web article text with private-IP/localhost blocking, redirect hop limits, timeouts, and response size caps
 - 🧠 **3-bullet TL;DR & Key Entities** — Groq LLM distills each resource into 3 concise takeaways and clickable key entity chips (people, tools, frameworks, concepts)
 - 🔎 **Detail View & On-Demand Retry** — inspect full summaries, click entity chips to filter your library, read/copy full transcripts or extracted text, and retry failed or legacy items via `POST /api/resources/:id/ingest`
 
-### Hybrid Semantic Search & Connected Ideas
+### Phase 2: Hybrid Semantic Search & Connected Ideas
 - 🧩 **Overlapping semantic chunking (`semanticIndexer.js`)** — splits each resource's title, tags, key entities, AI summary, notes, OCR text, and transcript into sentence-aware overlapping chunks without blocking saves
 - 🧬 **Vector embeddings with graceful fallback** — generates L2-normalized embeddings via Google Gemini (`gemini-embedding-001`, 768-dim) or any OpenAI-compatible provider, with automatic background backfilling and zero crashes if an API key is missing or rate-limited
 - 🧭 **Hybrid search (Web + Telegram `/search`)** — fuses chunk/document cosine similarity (or optional MongoDB Atlas `$vectorSearch`) with keyword, entity, and tag relevance
 - 🔗 **Connected Ideas** — computes top semantically related resources with match percentages inside `ResourceDetailModal` and supports one-click navigation across connected notes, links, and videos
 
-### Auto-Organized Topic Tree, Knowledge Graph & Living Concept Notes
-- 🌳 **Canonical Topic Tree (`conceptSynthesizer.js`)** — clusters resources into parent domains and canonical topics using morphological stem matching, key entities, tags, and semantic centroid similarity (preventing fragmented duplicates like `"AI Agent"` vs `"AI Agents"`)
+### Phase 3: Auto-Organized Topic Tree, Interactive SVG Graph & Living Concept Notes
+- 🌳 **Canonical Topic Tree (`conceptSynthesizer.js`)** — clusters resources into parent domains and canonical topics using morphological stem matching, URL/domain filtering, broad-label specificity penalties (so `"AI Agents"` forms cleanly instead of being swallowed by `"AI"`), and semantic centroid similarity
 - 🧪 **Evaluator-Optimizer Living Concept Notes** — evaluates whether newly saved resources introduce novel insights and refines multi-source thematic notes while preserving interactive `[1]`, `[2]` source citations
-- 🕸️ **Interactive Knowledge Graph & Citation Reader (`Topics.jsx`)** — browse collapsible domain clusters or cross-topic bridges, click inline `[1]` source pills to inspect the exact video/article/note in `ResourceDetailModal`, or trigger on-demand re-synthesis
+- 🕸️ **Interactive SVG Knowledge Graph & Citation Reader (`Topics.jsx`)** — switch between collapsible domain clusters and a force-relaxed SVG node-and-edge canvas showing cross-topic bridges; click any node or inline `[1]` source pill to open its Living Concept Note or original resource
 - 📲 **Telegram `/topics` support** — list top synthesized knowledge clusters or read a Living Concept Note directly in Telegram chat (`/topics <name>`)
+
+### Phase 4: Agentic Multi-Hop RAG (`/ask` Copilot)
+- 🤖 **Bounded multi-hop retrieval (`copilotAgent.js` & `POST /api/ask`)** — decomposes complex questions into 1–3 focused sub-queries (skipping decomposition for simple direct queries), runs hybrid vector + lexical search across user-scoped `Resource` chunks and `TopicNote` Living Concept Notes, and follows **1-hop graph expansion** via `relatedResources` and shared topic links within hard latency and token guardrails
+- 🛡️ **Strict citation validation & low-evidence refusal guardrail** — strips out-of-bounds citation markers, maps every inline `[1]`, `[2]` pill strictly to retrieved vault sources, and returns an honest **`Insufficient evidence in vault`** refusal (skipping LLM synthesis) when the vault lacks strong evidence
+- 💬 **Slide-over Copilot Drawer (`CopilotDrawer.jsx` · `Ctrl+Shift+K`)** — displays step-by-step retrieval trace pills (*Planned sub-queries • Searched chunks • Expanded Living Concept Notes*), confidence badges, inline clickable `[1]`, `[2]` pills that open `ResourceDetailModal` or the linked `TopicNote`, follow-up suggestions, and 3 pre-seeded interactive Q&A threads in Read-Only Demo Mode
+- 📲 **Telegram `/ask <question>`** — ask multi-hop questions across your vault directly in Telegram and receive a concise mobile-formatted answer with retrieval traces and numbered source links
 
 ### Telegram Bot & Visual OCR Pipelines
 - 🤖 **Telegram Bot (Telegraf)** — link your account securely with a one-time hashed link code from **Settings** (`/connect YOUR_CODE`)
-  - Commands: `/start`, `/connect`, `/disconnect`, `/list`, `/topics`, `/digest`, `/search <query>`
+  - Commands: `/start`, `/connect`, `/disconnect`, `/ask <question>`, `/list`, `/topics`, `/digest`, `/search <query>`
   - Send any YouTube URL, article link, note, or screenshot directly in chat
   - Confirmation messages update **in place** once the background AI summary finishes (zero chat spam)
 - 📸 **Screenshot OCR → YouTube matching** — Tesseract.js extracts text from YouTube screenshots, Groq extracts structured title/channel/views/age cues, and YouTube Data API v3 ranks top candidates with deduplication
 - 🎬 **Instagram Reel caption parser** — paste a reel caption mentioning multiple videos, extract titles via Groq, match on YouTube, and bulk-save with one click
 
 ### Security & Hardening
+- 🔒 **Single-owner registration guard (`ALLOW_SIGNUP`)** — public registration is disabled by default (`HTTP 403`) with a login-only Owner modal (`AuthModal.jsx`)
 - 🔐 **JWT authentication** with bcrypt password hashing and authenticated Socket.IO handshakes
-- 👤 **Strict user ownership** on all resource, topic, and ingestion endpoints
+- 👤 **Strict user ownership** on all resource, topic, ingestion, and `/api/ask` Copilot endpoints
 - 🛡️ **SSRF protection** blocking loopback, link-local, and private RFC1918/IPv6 ranges during URL fetching
-- 🚦 **Rate limiting** on all AI & ingestion endpoints
+- 🚦 **Rate limiting** on all AI, ingestion, and Copilot endpoints
 
 ---
 
@@ -230,22 +248,23 @@ second-brain/
 ├── client/                         # React 19 + Vite 8 + Tailwind v4 frontend
 │   ├── .env.example
 │   └── src/
-│       ├── components/             # Layout, Sidebar, ResourceCard, ResourceDetailModal, AddResourceModal, AuthModal
-│       ├── pages/                  # Dashboard, Topics (Topic Tree & Living Notes), Digest, Settings
+│       ├── components/             # Layout, Sidebar, ResourceCard, ResourceDetailModal, CopilotDrawer, AddResourceModal, AuthModal
+│       ├── pages/                  # Dashboard, Topics (SVG Graph & Living Notes), Digest, Settings
 │       ├── context/                # AuthContext, ResourceContext
+│       ├── data/                   # Read-Only Demo Workspace resources, Living Notes & sample Copilot Q&A
 │       ├── hooks/                  # useAuth, useResources, useSocket
 │       └── services/               # Axios API client (resourceService.js)
 │
 └── server/                         # Node.js (ESM) + Express 4 backend
     ├── .env.example
-    ├── bot/                        # Telegraf Telegram bot (telegramBot.js)
+    ├── bot/                        # Telegraf Telegram bot (telegramBot.js — includes /ask, /topics, /search)
     ├── config/                     # MongoDB & Cloudinary configuration
-    ├── controllers/                # authController, resourceController, topicController
+    ├── controllers/                # authController, resourceController, topicController, copilotController
     ├── middleware/                 # JWT auth & error handler
     ├── models/                     # Resource, TopicNote & User schemas
-    ├── routes/                     # authRoutes, resourceRoutes, topicRoutes
-    ├── services/                   # contentIngestor.js, semanticIndexer.js, conceptSynthesizer.js, screenshotProcessor.js
-    ├── tests/                      # 28 Node built-in unit tests (contentIngestor, semanticIndexer, conceptSynthesizer)
+    ├── routes/                     # authRoutes, resourceRoutes, topicRoutes, askRoutes
+    ├── services/                   # contentIngestor, semanticIndexer, conceptSynthesizer, copilotAgent, screenshotProcessor
+    ├── tests/                      # 36 Node built-in unit tests (auth, ingestor, indexer, synthesizer, copilot)
     └── utils/                      # groq, urlSafety, youtube, youtubeTranscript, decodeHtml, socket, tesseractWorker
 ```
 
@@ -254,12 +273,12 @@ second-brain/
 ## API Endpoints
 
 <details>
-<summary><strong>View all 28 REST API endpoints</strong> (<code>/api/auth</code>, <code>/api/resources</code>, <code>/api/topics</code>)</summary>
+<summary><strong>View all 29 REST API endpoints</strong> (<code>/api/auth</code>, <code>/api/resources</code>, <code>/api/topics</code>, <code>/api/ask</code>)</summary>
 
 ### Auth (`/api/auth`)
 ```text
-POST   /api/auth/register            Create account
-POST   /api/auth/login               Sign in
+POST   /api/auth/register            Create account (guarded by ALLOW_SIGNUP=true; returns 403 by default)
+POST   /api/auth/login               Owner sign in
 GET    /api/auth/me                  Get current user
 POST   /api/auth/telegram/link-code  Generate one-time Telegram /connect code
 DELETE /api/auth/telegram            Disconnect linked Telegram account
@@ -294,6 +313,11 @@ GET    /api/topics                       List synthesized topics, domain tree gr
 GET    /api/topics/:id                   Get single TopicNote (by ID or slug) with hydrated cited sources
 POST   /api/topics/:id/synthesize        Trigger on-demand Evaluator-Optimizer re-synthesis (202 Accepted)
 POST   /api/topics/rebuild               Cluster ungrouped resources or rebuild Topic Tree (202 Accepted)
+```
+
+### Agentic Multi-Hop Copilot (`/api/ask`, JWT protected)
+```text
+POST   /api/ask                          Multi-hop Q&A across chunks, TopicNotes & 1-hop graph links with strict [1], [2] citations
 ```
 
 </details>
