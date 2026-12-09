@@ -99,6 +99,8 @@ export default function ResourceCard({
   onSelect,
   onEntityClick,
   onTopicClick,
+  isReadOnly = false,
+  onReadOnlyAction,
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
@@ -140,6 +142,10 @@ export default function ResourceCard({
 
   const handleFavorite = async (e) => {
     e.stopPropagation()
+    if (isReadOnly) {
+      onReadOnlyAction?.()
+      return
+    }
     try {
       const nextFav = !isFav
       const res = await updateResource(resource._id, { isFavorite: nextFav })
@@ -153,6 +159,10 @@ export default function ResourceCard({
 
   const handleRetryIngest = async (e) => {
     e.stopPropagation()
+    if (isReadOnly) {
+      onReadOnlyAction?.()
+      return
+    }
     if (retrying) return
     try {
       setRetrying(true)
@@ -460,6 +470,10 @@ export default function ResourceCard({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation()
+                    if (isReadOnly) {
+                      onReadOnlyAction?.()
+                      return
+                    }
                     setShowEdit(true)
                   }}
                   title="Edit note"
@@ -473,6 +487,10 @@ export default function ResourceCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation()
+                  if (isReadOnly) {
+                    onReadOnlyAction?.()
+                    return
+                  }
                   setConfirmDelete(true)
                 }}
                 title="Delete resource"

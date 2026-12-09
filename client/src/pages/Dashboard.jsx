@@ -38,6 +38,7 @@ const filterDummyResources = (items, activeNav, searchQuery) => {
         r.channel,
         r.siteName,
         r.body,
+        r.primaryTopic,
         ...(r.tags || []),
         ...(r.keyEntities || []),
         ...(r.summary || []),
@@ -58,6 +59,7 @@ export default function Dashboard({
   onEntityClick,
   onTopicClick,
   onClearSearch,
+  onReadOnlyAction,
 }) {
   const { counts, refresh } = useResources()
   const [resources, setResources] = useState([])
@@ -140,6 +142,10 @@ export default function Dashboard({
   )
 
   const handleDelete = async (id) => {
+    if (isGuest) {
+      onReadOnlyAction?.()
+      return
+    }
     try {
       await deleteResource(id)
       setResources((prev) => prev.filter((r) => r._id !== id))
@@ -333,6 +339,8 @@ export default function Dashboard({
               onSelect={handleSelectResource}
               onEntityClick={onEntityClick}
               onTopicClick={onTopicClick}
+              isReadOnly={isGuest}
+              onReadOnlyAction={onReadOnlyAction}
             />
           ))}
         </div>
@@ -349,6 +357,8 @@ export default function Dashboard({
           onEntityClick={onEntityClick}
           onTopicClick={onTopicClick}
           onSelectResource={handleSelectResource}
+          isReadOnly={isGuest}
+          onReadOnlyAction={onReadOnlyAction}
         />
       )}
     </div>

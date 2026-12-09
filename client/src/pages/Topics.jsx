@@ -593,6 +593,7 @@ export default function Topics({
   refreshKey = 0,
   onEntityClick,
   onTopicClick,
+  onReadOnlyAction,
 }) {
   const { allResources, refresh } = useResources()
   const [topics, setTopics] = useState([])
@@ -765,7 +766,11 @@ export default function Topics({
   }
 
   const handleRefreshSynthesis = async () => {
-    if (!activeTopic?._id || isGuest || synthesizing) return
+    if (isGuest) {
+      onReadOnlyAction?.()
+      return
+    }
+    if (!activeTopic?._id || synthesizing) return
     try {
       setSynthesizing(true)
       const res = await synthesizeTopic(activeTopic._id)
@@ -783,7 +788,11 @@ export default function Topics({
   }
 
   const handleRebuildTree = async (force = false) => {
-    if (isGuest || rebuilding) return
+    if (isGuest) {
+      onReadOnlyAction?.()
+      return
+    }
+    if (rebuilding) return
     try {
       setRebuilding(true)
       await rebuildTopics({ force, limit: 80 })
@@ -798,6 +807,10 @@ export default function Topics({
   }
 
   const handleDeleteResource = async (id) => {
+    if (isGuest) {
+      onReadOnlyAction?.()
+      return
+    }
     try {
       await deleteResource(id)
       setSelectedResource((curr) => (curr?._id === id ? null : curr))
@@ -985,22 +998,24 @@ export default function Topics({
               </button>
             </div>
 
-            {!isGuest && (
-              <button
-                type="button"
-                onClick={() => handleRebuildTree(false)}
-                disabled={rebuilding}
-                title="Cluster any ungrouped resources and refresh stale concept notes"
-                className="px-2.5 py-1 rounded-md bg-[#181820] border border-[#262632] hover:border-[#6956E3] text-[11px] text-[#a39de8] hover:text-white disabled:opacity-50 inline-flex items-center gap-1 transition-colors"
-              >
-                <i
-                  className={`ti ${
-                    rebuilding ? 'ti-loader-2 animate-spin' : 'ti-refresh'
-                  } text-xs`}
-                />
-                Sync clusters
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => handleRebuildTree(false)}
+              disabled={rebuilding}
+              title={
+                isGuest
+                  ? 'Read-only demo mode — Owner login required'
+                  : 'Cluster any ungrouped resources and refresh stale concept notes'
+              }
+              className="px-2.5 py-1 rounded-md bg-[#181820] border border-[#262632] hover:border-[#6956E3] text-[11px] text-[#a39de8] hover:text-white disabled:opacity-50 inline-flex items-center gap-1 transition-colors"
+            >
+              <i
+                className={`ti ${
+                  rebuilding ? 'ti-loader-2 animate-spin' : 'ti-refresh'
+                } text-xs`}
+              />
+              Sync clusters
+            </button>
           </div>
 
           {error && <p className="text-xs text-red-400">{error}</p>}
@@ -1155,27 +1170,30 @@ export default function Topics({
                       </span>
                     )}
 
-                    {!isGuest && (
-                      <button
-                        type="button"
-                        onClick={handleRefreshSynthesis}
-                        disabled={
+                    <button
+                      type="button"
+                      onClick={handleRefreshSynthesis}
+                      disabled={
+                        synthesizing || displayTopic.synthesisStatus === 'pending'
+                      }
+                      title={
+                        isGuest
+                          ? 'Read-only demo mode — Owner login required'
+                          : 'Re-run Evaluator-Optimizer synthesis on linked sources'
+                      }
+                      className="px-2.5 py-1 rounded-md bg-[#181822] border border-[#282838] hover:border-[#6956E3] text-[11px] text-[#B4A9FF] hover:text-white disabled:opacity-50 inline-flex items-center gap-1 transition-colors"
+                    >
+                      <i
+                        className={`ti ${
                           synthesizing || displayTopic.synthesisStatus === 'pending'
-                        }
-                        className="px-2.5 py-1 rounded-md bg-[#181822] border border-[#282838] hover:border-[#6956E3] text-[11px] text-[#B4A9FF] hover:text-white disabled:opacity-50 inline-flex items-center gap-1 transition-colors"
-                      >
-                        <i
-                          className={`ti ${
-                            synthesizing || displayTopic.synthesisStatus === 'pending'
-                              ? 'ti-loader-2 animate-spin'
-                              : 'ti-refresh'
-                          } text-xs`}
-                        />
-                        {displayTopic.synthesisStatus === 'pending'
-                          ? 'Synthesizing…'
-                          : 'Re-synthesize'}
-                      </button>
-                    )}
+                            ? 'ti-loader-2 animate-spin'
+                            : 'ti-refresh'
+                        } text-xs`}
+                      />
+                      {displayTopic.synthesisStatus === 'pending'
+                        ? 'Synthesizing…'
+                        : 'Re-synthesize'}
+                    </button>
                   </div>
                 </div>
 
@@ -1330,6 +1348,8 @@ export default function Topics({
           onEntityClick={onEntityClick}
           onTopicClick={onTopicClick}
           onSelectResource={(peer) => setSelectedResource(peer)}
+          isReadOnly={isGuest}
+          onReadOnlyAction={onReadOnlyAction}
         />
       )}
     </div>

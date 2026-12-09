@@ -1,19 +1,26 @@
 import { useState, useEffect } from 'react'
 import { getDailyDigest, deleteResource } from '../services/resourceService'
+import { buildDummyDigest, dummyResources } from '../data/dummyData'
 import ResourceCard from '../components/ResourceCard'
 import ResourceDetailModal from '../components/ResourceDetailModal'
 import { useSocket } from '../hooks/useSocket'
 import { useResources } from '../hooks/useResources'
 
-export default function Digest({ onEntityClick, onTopicClick }) {
+export default function Digest({ onEntityClick, onTopicClick, onReadOnlyAction }) {
   const { refresh } = useResources()
   const [digest, setDigest] = useState(null)
   const [loading, setLoading] = useState(true)
   const [selectedResourceId, setSelectedResourceId] = useState(null)
   const [externalSelectedResource, setExternalSelectedResource] = useState(null)
+  const isGuest = !localStorage.getItem('token')
 
   useEffect(() => {
     const fetchDigest = async () => {
+      if (!localStorage.getItem('token')) {
+        setDigest(buildDummyDigest(dummyResources))
+        setLoading(false)
+        return
+      }
       try {
         const res = await getDailyDigest()
         setDigest(res.data.data)
@@ -72,6 +79,10 @@ export default function Digest({ onEntityClick, onTopicClick }) {
   )
 
   const handleDelete = async (id) => {
+    if (isGuest) {
+      onReadOnlyAction?.()
+      return
+    }
     try {
       await deleteResource(id)
       setDigest((prev) => {
@@ -210,6 +221,8 @@ export default function Digest({ onEntityClick, onTopicClick }) {
                 onSelect={handleSelectResource}
                 onEntityClick={onEntityClick}
                 onTopicClick={onTopicClick}
+                isReadOnly={isGuest}
+                onReadOnlyAction={onReadOnlyAction}
               />
             ))}
           </div>
@@ -220,7 +233,7 @@ export default function Digest({ onEntityClick, onTopicClick }) {
         <ResourceDetailModal
           key={selectedResource._id}
           resource={selectedResource}
-          allResources={allDigestItems}
+          allResources={isGuest ? dummyResources : allDigestItems}
           onClose={handleCloseModal}
           onDelete={handleDelete}
           onUpdated={(updated) => {
@@ -230,6 +243,8 @@ export default function Digest({ onEntityClick, onTopicClick }) {
           onEntityClick={onEntityClick}
           onTopicClick={onTopicClick}
           onSelectResource={handleSelectResource}
+          isReadOnly={isGuest}
+          onReadOnlyAction={onReadOnlyAction}
         />
       )}
     </div>

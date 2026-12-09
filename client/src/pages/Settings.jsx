@@ -20,9 +20,10 @@ const STACK = [
   { label: 'Video search', value: 'YouTube Data API v3' },
 ]
 
-export default function Settings() {
+export default function Settings({ onReadOnlyAction }) {
   const { counts } = useResources()
   const { user, refreshUser } = useAuth()
+  const isGuest = !user
   const totalVideos = (counts.youtube || 0) + (counts.reels || 0)
   const [copied, setCopied] = useState(false)
   const [linkCode, setLinkCode] = useState(null)
@@ -31,6 +32,10 @@ export default function Settings() {
   const [codeCopied, setCodeCopied] = useState(false)
 
   const handleGenerateTelegramCode = async () => {
+    if (isGuest) {
+      onReadOnlyAction?.()
+      return
+    }
     try {
       setTelegramLoading(true)
       setTelegramError('')

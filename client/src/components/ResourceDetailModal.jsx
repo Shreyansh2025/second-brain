@@ -28,7 +28,7 @@ const getExternalUrl = (resource) => {
 }
 
 const isGuestDummyResource = (resource) =>
-  !resource?._id || /^\d+$/.test(String(resource._id))
+  !resource?._id || /^(?:demo-|\d+$)/.test(String(resource._id))
 
 const canTriggerIngestion = (resource) => {
   if (!resource || isGuestDummyResource(resource)) return false
@@ -67,6 +67,8 @@ export default function ResourceDetailModal({
   onEntityClick,
   onTopicClick,
   onSelectResource,
+  isReadOnly = false,
+  onReadOnlyAction,
 }) {
   const [retrying, setRetrying] = useState(false)
   const [reindexing, setReindexing] = useState(false)
@@ -81,7 +83,8 @@ export default function ResourceDetailModal({
   const [fetchedRelated, setFetchedRelated] = useState([])
   const [loadingRelated, setLoadingRelated] = useState(false)
 
-  const isGuest = isGuestDummyResource(resource)
+  const isGuest =
+    isReadOnly || isGuestDummyResource(resource) || !localStorage.getItem('token')
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -124,11 +127,13 @@ export default function ResourceDetailModal({
 
   if (!resource) return null
 
-  const guestRelated =
-    isGuest && Array.isArray(resource.relatedResources)
+  const guestRelated = isGuest
+    ? Array.isArray(resource.relatedResources) && resource.relatedResources.length > 0
       ? resource.relatedResources
           .map((rel) => {
-            const peer = allResources.find((item) => String(item._id) === String(rel.resourceId))
+            const peer = allResources.find(
+              (item) => String(item._id) === String(rel.resourceId)
+            )
             if (!peer) return null
             return {
               resource: peer,
@@ -137,7 +142,20 @@ export default function ResourceDetailModal({
             }
           })
           .filter(Boolean)
-      : []
+      : Array.isArray(resource.connectedIds)
+        ? resource.connectedIds
+            .map((id, idx) => {
+              const peer = allResources.find((item) => String(item._id) === String(id))
+              if (!peer) return null
+              return {
+                resource: peer,
+                similarity: Math.max(0.75, 0.92 - idx * 0.05),
+                matchType: 'semantic',
+              }
+            })
+            .filter(Boolean)
+        : []
+    : []
 
   const relatedItems = isGuest ? guestRelated : fetchedRelated
   const summary = normalizeSummary(resource.summary)
@@ -156,7 +174,10 @@ export default function ResourceDetailModal({
     resource.type === 'video' ? resource.thumbnail : resource.previewImage || ''
 
   const handleFavoriteToggle = async () => {
-    if (isGuest) return
+    if (isGuest) {
+      onReadOnlyAction?.()
+      return
+    }
     try {
       const nextFav = !resource.isFavorite
       const res = await updateResource(resource._id, { isFavorite: nextFav })
@@ -167,6 +188,10 @@ export default function ResourceDetailModal({
   }
 
   const handleTriggerIngest = async () => {
+    if (isGuest) {
+      onReadOnlyAction?.()
+      return
+    }
     try {
       setRetrying(true)
       setIngestError('')
@@ -186,7 +211,11 @@ export default function ResourceDetailModal({
   }
 
   const handleTriggerReindex = async () => {
-    if (isGuest || reindexing) return
+    if (isGuest) {
+      onReadOnlyAction?.()
+      return
+    }
+    if (reindexing) return
     try {
       setReindexing(true)
       setIngestError('')
@@ -702,7 +731,17 @@ export default function ResourceDetailModal({
         {/* Footer */}
         <div className="px-4 py-3 border-t border-[#222] bg-[#141414] flex items-center justify-between gap-2 flex-shrink-0">
           {isGuest ? (
-            <span className="text-[11px] text-[#555]">Preview mode</span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onReadOnlyAction?.()}
+                className="text-xs text-[#666] hover:text-red-400 inline-flex items-center gap-1 transition-colors"
+              >
+                <i className="ti ti-trash text-xs" />
+                Delete
+              </button>
+              <span className="text-[11px] text-[#555]">Read-only demo</span>
+            </div>
           ) : confirmDelete ? (
             <div className="flex items-center gap-2">
               <span className="text-xs text-red-400">Delete permanently?</span>

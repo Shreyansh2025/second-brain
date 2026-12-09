@@ -11,7 +11,15 @@ const navItems = [
 
 const tagColors = ['#7F77DD', '#1D9E75', '#EF9F27', '#D4537E', '#5DCAA5']
 
-export default function Sidebar({ active, onNavigate, counts = {}, tags = [], onLogout }) {
+export default function Sidebar({
+  active,
+  onNavigate,
+  counts = {},
+  tags = [],
+  isAuthenticated = false,
+  onLogout,
+  onOpenLogin,
+}) {
   return (
     <aside className="w-[200px] h-screen bg-[#141414] border-r border-[#222] flex flex-col flex-shrink-0">
 
@@ -96,13 +104,25 @@ export default function Sidebar({ active, onNavigate, counts = {}, tags = [], on
           <i className={`ti ti-settings text-sm ${active === 'settings' ? 'text-[#7F77DD]' : 'text-[#555]'}`} />
           <span className="text-xs">Settings</span>
         </button>
-        <button
-          onClick={onLogout}
-          className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-left text-[#555] hover:bg-[#1a1a1a] hover:text-red-400 transition-colors"
-        >
-          <i className="ti ti-logout text-sm" />
-          <span className="text-xs">Sign out</span>
-        </button>
+        {isAuthenticated ? (
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-left text-[#555] hover:bg-[#1a1a1a] hover:text-red-400 transition-colors"
+          >
+            <i className="ti ti-logout text-sm" />
+            <span className="text-xs">Sign out</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenLogin}
+            className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-left text-[#a69ef0] hover:bg-[#1e1e2e] hover:text-white transition-colors"
+          >
+            <i className="ti ti-login text-sm" />
+            <span className="text-xs font-medium">Owner Login</span>
+          </button>
+        )}
       </div>
 
     </aside>

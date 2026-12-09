@@ -1,9 +1,9 @@
 import { useState, useCallback, useEffect } from 'react'
 import { getResources, getTags, getTopics } from '../services/resourceService'
-import { dummyResources, dummyTopics } from '../data/dummyData'
+import { dummyResources, dummyTags, dummyTopics } from '../data/dummyData'
 import { ResourceContext } from './resource-context.js'
 
-const DEFAULT_TAGS = ['coding', 'self-help', 'career', 'discipline']
+const DEFAULT_TAGS = dummyTags
 
 const hasToken = () => Boolean(localStorage.getItem('token'))
 

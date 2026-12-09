@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { AuthProvider } from './context/AuthContext'
 import { ResourceProvider } from './context/ResourceContext'
 import Layout from './components/Layout'
@@ -10,6 +11,7 @@ import { useAuth } from './hooks/useAuth'
 
 function AppContent() {
   const { user, loading } = useAuth()
+  const [showAuthModal, setShowAuthModal] = useState(false)
 
   if (loading) {
     return (
@@ -26,31 +28,34 @@ function AppContent() {
 
   return (
     <>
-      {/* Blurred background — pointer events disabled when not logged in */}
-      <div className={!user ? 'pointer-events-none select-none' : ''}>
-        <ResourceProvider key={user?._id ?? 'guest'}>
-          <Layout>
-            {(props) =>
-              props.activeNav === 'settings' ? (
-                <Settings />
-              ) : props.activeNav === 'digest' ? (
-                <Digest
-                  onEntityClick={props.onEntityClick}
-                  onTopicClick={props.onTopicClick}
-                />
-              ) : props.activeNav === 'topics' ||
-                props.activeNav?.startsWith('topic:') ? (
-                <Topics {...props} />
-              ) : (
-                <Dashboard {...props} />
-              )
-            }
-          </Layout>
-        </ResourceProvider>
-      </div>
+      <ResourceProvider key={user?._id ?? 'guest'}>
+        <Layout onOpenLogin={() => setShowAuthModal(true)}>
+          {(props) =>
+            props.activeNav === 'settings' ? (
+              <Settings
+                onOpenLogin={() => setShowAuthModal(true)}
+                onReadOnlyAction={props.onReadOnlyAction}
+              />
+            ) : props.activeNav === 'digest' ? (
+              <Digest
+                onEntityClick={props.onEntityClick}
+                onTopicClick={props.onTopicClick}
+                onReadOnlyAction={props.onReadOnlyAction}
+              />
+            ) : props.activeNav === 'topics' ||
+              props.activeNav?.startsWith('topic:') ? (
+              <Topics {...props} />
+            ) : (
+              <Dashboard {...props} />
+            )
+          }
+        </Layout>
+      </ResourceProvider>
 
-      {/* Auth modal — always on top, always clickable */}
-      {!user && <AuthModal />}
+      {/* Owner Login modal — opened on demand when unauthenticated */}
+      {!user && showAuthModal && (
+        <AuthModal onClose={() => setShowAuthModal(false)} />
+      )}
     </>
   )
 }
@@ -61,4 +66,4 @@ export default function App() {
       <AppContent />
     </AuthProvider>
   )
-} 
+}

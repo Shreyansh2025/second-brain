@@ -1,10 +1,13 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import Sidebar from './Sidebar'
 import AddResourceModal from './AddResourceModal'
 import { useResources } from '../hooks/useResources'
 import { useAuth } from '../hooks/useAuth'
 
-export default function Layout({ children }) {
+const READ_ONLY_DEMO_MESSAGE =
+  'Read-only demo mode — Owner login required for live AI ingestion.'
+
+export default function Layout({ children, onOpenLogin }) {
   const { counts, tags, refresh } = useResources()
   const [activeNav, setActiveNav] = useState('all')
   const [showModal, setShowModal] = useState(false)
@@ -12,8 +15,22 @@ export default function Layout({ children }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
   const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [demoNoticeId, setDemoNoticeId] = useState(0)
   const searchInputRef = useRef(null)
-  const { logout } = useAuth()
+  const { user, logout } = useAuth()
+  const isDemoMode = !user
+
+  const notifyReadOnlyDemo = useCallback(() => {
+    setDemoNoticeId((prev) => prev + 1)
+  }, [])
+
+  useEffect(() => {
+    if (demoNoticeId === 0) return undefined
+    const timer = setTimeout(() => {
+      setDemoNoticeId(0)
+    }, 4500)
+    return () => clearTimeout(timer)
+  }, [demoNoticeId])
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -26,7 +43,8 @@ export default function Layout({ children }) {
   useEffect(() => {
     const handleKeyDown = (e) => {
       const tag = document.activeElement?.tagName
-      const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable
+      const isTyping =
+        tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable
 
       // Esc — close modal first, then clear search
       if (e.key === 'Escape') {
@@ -52,14 +70,17 @@ export default function Layout({ children }) {
       // N — open add resource modal (only when not typing anywhere)
       if (e.key === 'n' && !isTyping && !showModal) {
         e.preventDefault()
-        setShowModal(true)
-        return
+        if (isDemoMode) {
+          notifyReadOnlyDemo()
+        } else {
+          setShowModal(true)
+        }
       }
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [showModal, searchQuery])
+  }, [showModal, searchQuery, isDemoMode, notifyReadOnlyDemo])
 
   const handleSearchChange = (e) => {
     setSearchQuery(e.target.value)
@@ -90,9 +111,16 @@ export default function Layout({ children }) {
     setShowSidebar(false)
   }
 
+  const handleAddResourceClick = () => {
+    if (isDemoMode) {
+      notifyReadOnlyDemo()
+      return
+    }
+    setShowModal(true)
+  }
+
   return (
     <div className="relative flex min-h-screen bg-[#0f0f0f]">
-
       {showSidebar && (
         <div
           className="fixed inset-0 bg-black/60 z-20 md:hidden"
@@ -100,25 +128,44 @@ export default function Layout({ children }) {
         />
       )}
 
-      <div className={`
+      <div
+        className={`
         fixed top-0 left-0 h-full z-30 transition-transform duration-300
         md:relative md:translate-x-0 md:block
         ${showSidebar ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
-      `}>
+      `}
+      >
         <Sidebar
           active={activeNav}
           onNavigate={handleNavigate}
           counts={counts}
           tags={tags}
+          isAuthenticated={Boolean(user)}
           onLogout={logout}
+          onOpenLogin={onOpenLogin}
         />
       </div>
 
       <main className="flex-1 flex flex-col overflow-hidden min-w-0">
+        {/* Slim Read-Only Demo Workspace banner when unauthenticated */}
+        {isDemoMode && (
+          <div className="bg-[#161524] border-b border-[#2b2847] px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 flex-shrink-0">
+            <span className="text-[11px] text-[#c8c2f8] truncate">
+              ✦ Read-Only Demo Workspace — Exploring sample AI &amp; System Design vault
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenLogin?.()}
+              className="px-2.5 py-0.5 rounded-md bg-[#7F77DD] hover:bg-[#6e66cc] text-[11px] text-white font-medium shrink-0 transition-colors"
+            >
+              Owner Login
+            </button>
+          </div>
+        )}
 
         <div className="h-12 bg-[#141414] border-b border-[#222] flex items-center px-3 gap-2 flex-shrink-0">
-
           <button
+            type="button"
             className="md:hidden flex items-center justify-center w-7 h-7 rounded-md text-[#555] hover:text-[#888]"
             onClick={() => setShowSidebar(true)}
           >
@@ -149,7 +196,10 @@ export default function Layout({ children }) {
               <button
                 type="button"
                 aria-label="Clear search"
-                onClick={() => { setSearchQuery(''); setDebouncedSearch('') }}
+                onClick={() => {
+                  setSearchQuery('')
+                  setDebouncedSearch('')
+                }}
               >
                 <i className="ti ti-x text-[#555] text-xs hover:text-[#aaa]" />
               </button>
@@ -162,11 +212,14 @@ export default function Layout({ children }) {
 
           <div className="ml-auto flex-shrink-0">
             <button
-              onClick={() => setShowModal(true)}
+              type="button"
+              onClick={handleAddResourceClick}
               className="h-7 px-2 sm:px-3 bg-[#7F77DD] rounded-md flex items-center gap-1 hover:bg-[#6e66cc] transition-colors"
             >
               <i className="ti ti-plus text-white text-xs" />
-              <span className="text-xs text-white font-medium hidden sm:inline">Add resource</span>
+              <span className="text-xs text-white font-medium hidden sm:inline">
+                Add resource
+              </span>
             </button>
           </div>
         </div>
@@ -178,15 +231,48 @@ export default function Layout({ children }) {
           onEntityClick: handleEntityClick,
           onTopicClick: handleTopicClick,
           onClearSearch: handleClearSearch,
+          onReadOnlyAction: notifyReadOnlyDemo,
         })}
       </main>
 
-      {showModal && (
+      {/* Non-intrusive toast for blocked write/AI actions in demo mode */}
+      {isDemoMode && demoNoticeId > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-[60] max-w-md bg-[#191826] border border-[#6956E3]/60 rounded-lg px-3.5 py-2.5 shadow-2xl flex items-center gap-2.5"
+        >
+          <i className="ti ti-lock text-[#B4A9FF] text-sm shrink-0" />
+          <span className="text-xs text-[#e2dff8] leading-snug">
+            {READ_ONLY_DEMO_MESSAGE}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setDemoNoticeId(0)
+              onOpenLogin?.()
+            }}
+            className="px-2 py-1 rounded bg-[#7F77DD] hover:bg-[#6e66cc] text-[11px] text-white font-medium shrink-0 transition-colors"
+          >
+            Login
+          </button>
+          <button
+            type="button"
+            onClick={() => setDemoNoticeId(0)}
+            aria-label="Dismiss notice"
+            className="text-[#6d6a88] hover:text-white shrink-0"
+          >
+            <i className="ti ti-x text-xs" />
+          </button>
+        </div>
+      )}
+
+      {!isDemoMode && showModal && (
         <AddResourceModal
           onClose={() => setShowModal(false)}
           onSaved={() => {
             setShowModal(false)
-            setRefreshKey(prev => prev + 1)
+            setRefreshKey((prev) => prev + 1)
             refresh()
           }}
         />
@@ -194,4 +280,3 @@ export default function Layout({ children }) {
     </div>
   )
 }
-  

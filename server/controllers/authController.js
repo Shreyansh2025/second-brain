@@ -14,6 +14,13 @@ const generateToken = (userId) => {
 // REGISTER
 export const register = async (req, res) => {
   try {
+    if (process.env.ALLOW_SIGNUP !== 'true') {
+      return res.status(403).json({
+        success: false,
+        message: 'Public registration is disabled. Owner login only.',
+      })
+    }
+
     const { name, email, password } = req.body
 
     if (!name || !email || !password) {
